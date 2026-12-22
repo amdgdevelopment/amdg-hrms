@@ -68,7 +68,7 @@ router.get('/leave/apply', (req, res) => {
 
 router.get('/leave/preview', (req, res) => { // live day-count for the form
   const { from, to, half } = req.query;
-  if (!T.isDate(from) || !T.isDate(to) || to < from || T.range(from, to).length > 366) return res.json({ days: 0 });
+  if (!T.isDate(from) || !T.isDate(to) || to < from || T.spanDays(from, to) > 366) return res.json({ days: 0 });
   res.json({ days: L.leaveDays(from, to, half === 'first' || half === 'second' ? half : null) });
 });
 
@@ -82,7 +82,7 @@ router.post('/leave/apply', safeUpload(docUpload, 'attachment'), (req, res) => {
   if (!T.isDate(b.from_date) || !T.isDate(b.to_date)) return render('Enter valid from and to dates.');
   if (b.to_date < b.from_date) return render('The to-date cannot be before the from-date.');
   if (b.from_date < T.addDays(T.today(), -30)) return render('Leave can be applied for at most 30 days back. Contact Administration for older dates.');
-  if (T.range(b.from_date, b.to_date).length > 180) return render('A single application cannot cover more than 180 days.');
+  if (T.spanDays(b.from_date, b.to_date) > 180) return render('A single application cannot cover more than 180 days.');
   if (!reason) return render('Please give a reason.');
   let half = null;
   if (b.half_day === 'first' || b.half_day === 'second') {

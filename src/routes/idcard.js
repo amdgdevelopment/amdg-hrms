@@ -7,10 +7,12 @@ const PDFDocument = require('pdfkit');
 const { get } = require('../db');
 const { UPLOAD_DIR } = require('../util');
 const T = require('../time');
+const tenant = require('../tenant');
+const secret = require('../secret');
 
 // Permanent ID QR: identifies the employee only. It can never mark attendance (/a/:token needs a live server token).
-const sign = (code) => crypto.createHmac('sha256', process.env.SESSION_SECRET || 'dev-only-secret-change-me').update(code).digest('hex').slice(0, 10);
-const payload = (code) => `GSRTC-ID:${code}:${sign(code)}`;
+const sign = (code) => crypto.createHmac('sha256', secret()).update(`${tenant.key()}|${code}`).digest('hex').slice(0, 10);
+const payload = (code) => `HR-ID:${tenant.current().slug}:${code}:${sign(code)}`;
 
 function load(req, res) {
   const id = req.params.id ? Number(req.params.id) : req.user.employee_id;
@@ -50,9 +52,9 @@ router.get('/idcard-pdf{/:id}', async (req, res) => {
     if (row) photo = Buffer.from(row.data);
     else { const f = path.join(UPLOAD_DIR, path.basename(e.photo)); if (fs.existsSync(f)) photo = fs.readFileSync(f); }
   }
-  doc.roundedRect(W / 2 - 45, 88, 90, 108, 6).lineWidth(1.5).stroke('#17324D');
+  doc.roundedRect(W / 2 - 41.5, 88, 83, 108, 6).lineWidth(1.5).stroke('#17324D');
   if (photo) {
-    try { doc.image(photo, W / 2 - 43, 90, { fit: [86, 104], align: 'center', valign: 'center' }); } catch { /* unsupported image: leave blank */ }
+    try { doc.image(photo, W / 2 - 39.5, 90, { fit: [79, 104], align: 'center', valign: 'center' }); } catch { /* unsupported image: leave blank */ }
   } else {
     doc.fillColor('#c9d3de').font('Helvetica-Bold').fontSize(36).text((e.name || '?').trim()[0].toUpperCase(), W / 2 - 45, 122, { width: 90, align: 'center' });
   }

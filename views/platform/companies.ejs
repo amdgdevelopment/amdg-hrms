@@ -1,0 +1,17 @@
+<%- include('_head') %>
+<div class="grid g4" style="margin-bottom:1rem">
+  <div class="stat"><b><%= counts.total %></b><span>Companies</span></div>
+  <div class="stat ok"><b><%= counts.active %></b><span>Paying</span></div>
+  <div class="stat info"><b><%= counts.trial %></b><span>On trial</span></div>
+  <div class="stat err"><b><%= counts.expired + counts.suspended %></b><span>Expired or suspended</span></div>
+</div>
+<form class="filters" method="get" action="/platform">
+  <div class="grow"><label for="q">Search</label><input id="q" name="q" value="<%= q %>" placeholder="Name, code or email"></div>
+  <button class="btn" type="submit">Search</button><a class="btn amber" href="/platform/companies/new">+ Add company</a>
+</form>
+<div class="card flat"><div class="tbl-wrap"><table>
+  <tr><th>Company</th><th>Code</th><th>Contact</th><th>Plan</th><th class="num">Staff</th><th>Status</th><th>Ends</th></tr>
+  <% rows.forEach((c) => { %><tr><td><a href="/platform/companies/<%= c.id %>"><b><%= c.name %></b></a></td><td><%= c.slug %></td><td><%= c.contact_name %><br><small><%= c.contact_email %></small></td><td><%= c.plan.name %></td><td class="num"><%= c.used %> / <%= c.plan.max_staff %></td><td><span class="badge <%= c.state === 'active' ? 'b-ok' : c.state === 'trial' ? 'b-info' : 'b-err' %>"><%= c.state %></span></td><td><%= T.fmtDate(c.ends) %></td></tr><% }) %>
+  <% if (!rows.length) { %><tr><td colspan="7" class="empty">No companies yet.</td></tr><% } %>
+</table></div></div>
+<%- include('_foot') %>

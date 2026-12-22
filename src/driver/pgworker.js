@@ -4,6 +4,7 @@ const { workerData, parentPort } = require('worker_threads');
 
 let clientPromise = null;
 let inTx = false; // a dropped connection inside a transaction cannot be retried safely
+let searchPath = null; // schema the connection currently points at
 
 function client() {
   if (clientPromise) return clientPromise;
@@ -19,6 +20,7 @@ function client() {
       c.on('error', (e) => { console.error('[pg] connection error:', e.message); if (clientPromise && cached === c) { clientPromise = null; inTx = false; } });
       await c.connect();
       cached = c;
+      searchPath = null;
       return { kind: 'pg', c };
     }
     const pglitePkg = '@electric-sql/pglite'; // kept out of Vercel's bundle on purpose: used only by the local test driver
@@ -38,9 +40,14 @@ const DROPPED = /terminat|ECONNRESET|EPIPE|ETIMEDOUT|timeout expired|not queryab
 
 async function once(msg) {
   const { kind, c } = await client();
+  if (msg.schema && msg.schema !== searchPath) {
+    await c.query(`SET search_path TO "${msg.schema}"`);
+    searchPath = msg.schema;
+  }
   if (msg.op === 'exec') {
     if (kind === 'pg') await c.query(msg.sql); else await c.exec(msg.sql);
     if (/^\s*BEGIN/i.test(msg.sql)) inTx = true; else if (/^\s*(COMMIT|ROLLBACK)/i.test(msg.sql)) inTx = false;
+    if (/^\s*ROLLBACK/i.test(msg.sql)) searchPath = null; // a rolled-back SET is undone too
     return { rows: [], rowCount: 0 };
   }
   const params = fixParams(msg.params);

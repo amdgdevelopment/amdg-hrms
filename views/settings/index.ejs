@@ -36,6 +36,7 @@
       <div id="officeMap" class="officemap" role="application" aria-label="Map for choosing the office location"></div>
       <div class="hint" id="omHint">Click the map or drag the pin to set the fixed office location, then click <b>Save settings</b>. The green ring is the allowed distance. Map by OpenStreetMap.</div>
     </div>
+    <div class="field full"><label class="inline-check"><input type="checkbox" name="email_notifications" value="1" <%= s.email_notifications === '1' ? 'checked' : '' %>> Also send notifications by email</label><div class="hint">Leave approvals, announcements, documents and calendar entries are emailed to staff who have an email address.</div></div>
     <div class="field full"><label>Office network check (optional)</label><input name="allowed_ip_prefixes" value="<%= s.allowed_ip_prefixes %>" placeholder="e.g. 192.168.1. , 10.0.0."><div class="hint">Comma-separated address prefixes. When set, attendance can only be marked from those networks. Leave empty to allow any. Approved off-site duty is recorded by Administration as a manual entry.</div></div>
   </div>
   <button class="btn" type="submit">Save settings</button>
@@ -45,12 +46,12 @@
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <h2>Role permissions</h2>
   <p class="mute">Administration always has full access. Staff exports apply to their own records only.</p>
-  <table>
+  <div class="tbl-wrap"><table>
     <tr><th>Permission</th><th class="center">Director</th><th class="center">Assistant Director</th><th class="center">Staff</th></tr>
     <% PERMS.forEach(([perm, label]) => { %><tr><td><%= label %></td>
       <% ['director','asst_director','staff'].forEach((role) => { const p = perms.find((x) => x.role === role && x.perm === perm); %>
         <td class="center"><input type="checkbox" name="<%= role %>__<%= perm %>" <%= p && p.allowed ? 'checked' : '' %>></td><% }) %></tr><% }) %>
-  </table>
+  </table></div>
   <button class="btn mt" type="submit">Save permissions</button>
 </form>
 
@@ -106,13 +107,13 @@
 <% [['departments', 'Departments', departments], ['designations', 'Designations', designations]].forEach(([key, label, list]) => { %>
   <div class="card" id="<%= key %>">
     <h2><%= label %></h2>
-    <table><% list.forEach((d) => { %><tr><td><%= d.name %></td><td class="num"><small><%= d.n %> staff</small></td>
-      <td class="num"><form method="post" action="/settings/<%= key %>/<%= d.id %>/delete" data-confirm="Delete <%= d.name %>?"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn danger sm" type="submit" <%= d.n ? 'disabled' : '' %>>Delete</button></form></td></tr><% }) %></table>
+    <div class="tbl-wrap"><table><% list.forEach((d) => { %><tr><td><%= d.name %></td><td class="num"><small><%= d.n %> staff</small></td>
+      <td class="num"><form method="post" action="/settings/<%= key %>/<%= d.id %>/delete" data-confirm="Delete <%= d.name %>?"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn danger sm" type="submit" <%= d.n ? 'disabled' : '' %>>Delete</button></form></td></tr><% }) %></table></div>
     <form method="post" action="/settings/<%= key %>" class="row mt"><input type="hidden" name="_csrf" value="<%= csrf %>"><input class="grow" name="name" placeholder="New <%= label.toLowerCase().slice(0, -1) %>" required><button class="btn" type="submit">Add</button></form>
   </div>
 <% }) %>
 </div>
-<form class="card" id="cleardata" method="post" action="/settings/clear-data" style="border-color:#f3c6c3">
+<% if (!support) { %><form class="card" id="cleardata" method="post" action="/settings/clear-data" style="border-color:#f3c6c3">
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <h2 style="color:#b3261e">Clear test data</h2>
   <p class="mute">Permanently deletes the history you tick below, for example after testing. It <b>cannot be undone</b>. Always kept: administrator accounts, these Settings, departments, designations and leave types.</p>
@@ -137,5 +138,5 @@
     <div class="field"><label>Your password</label><input type="password" name="password" autocomplete="current-password" required></div>
   </div>
   <button class="btn danger" type="submit" data-confirm="Permanently delete the ticked data? This cannot be undone.">Clear the ticked data</button>
-</form>
+</form><% } %>
 <%- include('../partials/foot', { scripts: ['../vendor/leaflet/leaflet.js', 'office-map.js'] }) %>

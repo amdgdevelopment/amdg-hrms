@@ -1,13 +1,13 @@
 {
-  "name": "mygsrtc-hrms",
+  "name": "hr-platform",
   "version": "1.0.0",
-  "description": "My GSRTC - Staff Management & HRMS Portal",
+  "description": "Multi-company HR platform: staff, QR attendance, leave, subscriptions",
   "main": "server.js",
   "private": true,
   "scripts": {
     "start": "node server.js",
     "seed:demo": "node scripts/seed-demo.js",
-    "test": "node scripts/smoke.js"
+    "test": "node scripts/smoke.js && node scripts/tenancy.js"
   },
   "engines": {
     "node": "22.x"
@@ -22,10 +22,12 @@
     "express-session": "^1.18.1",
     "helmet": "^8.1.0",
     "multer": "^2.0.2",
+    "nodemailer": "^11.0.2",
     "pdfkit": "^0.17.1",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0",
+    "sharp": "^0.35.6",
     "synckit": "^0.12.3"
   },
   "devDependencies": {

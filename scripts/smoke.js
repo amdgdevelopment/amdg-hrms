@@ -1,8 +1,8 @@
 // End-to-end smoke test. Boots the whole app in-process on an in-memory Postgres (PGlite) with demo data,
 // then drives it over HTTP. Run:  node scripts/smoke.js
-process.env.DB_DRIVER = 'pglite';
+process.env.DB_DRIVER = process.env.DB_DRIVER || 'pglite';
 delete process.env.PGLITE_DIR; delete process.env.DATABASE_URL; delete process.env.POSTGRES_URL;
-process.env.ADMIN_PASSWORD = 'Admin@12345';
+delete process.env.SMTP_USER;
 process.env.SESSION_SECRET = 'smoke-test-secret';
 
 const T = require('../src/time');
@@ -10,7 +10,13 @@ const dbm = require('../src/db');
 const qr = require('../src/qr');
 const punches = require('../src/punches');
 const app = require('../src/app');
-require('./seed-demo').seed();
+const demo = require('./seed-demo');
+const tenant = require('../src/tenant');
+const company = demo.demoCompany('Admin@12345', 1);
+dbm.run('UPDATE companies SET name=? WHERE id=?', 'My GSRTC', company.id);
+tenant.enter(company); // direct database checks below look at this company
+dbm.setSetting('org_name', 'My GSRTC');
+demo.seed();
 dbm.setSetting('location_check', '0'); // the earlier scan tests do not send a position; location tests come later
 
 let pass = 0, fail = 0;
@@ -42,7 +48,7 @@ class Client {
   }
   get(p) { return this.req('GET', p); }
   post(p, b) { return this.req('POST', p, b || {}); }
-  async login(id, pw) { await this.get('/login'); const r = await this.post('/login', { identifier: id, password: pw }); await this.get('/'); return r; }
+  async login(id, pw) { await this.get('/login'); const r = await this.post('/login', { company: 'demo', identifier: id, password: pw }); await this.get('/'); return r; }
 }
 
 (async () => {
@@ -52,14 +58,14 @@ class Client {
   const C = () => new Client(base);
 
   // ---------- health check
-  r = await C().get('/healthz'); ok(r.status === 200 && JSON.parse(r.t).database === 'postgres', 'health check reports postgres, no login needed');
+  r = await C().get('/healthz'); ok(r.status === 200 && JSON.parse(r.t).database === (process.env.DB_DRIVER === 'sqlite' ? 'sqlite' : 'postgres'), 'health check reports the database, no login needed');
 
   // ---------- logo + favicon (public, no login)
   r = await C().get('/login');
   ok(/rel="icon"[^>]*href="\/favicon\.ico"/.test(r.t) && /apple-touch-icon/.test(r.t) && /manifest\.webmanifest/.test(r.t) && /\/static\/img\/logo\.png/.test(r.t), 'login page uses the logo and links the favicon set');
   r = await C().get('/favicon.ico'); ok(r.status === 200 && /icon/.test(r.type) && r.buf.length > 1000 && r.buf.readUInt16LE(2) === 1, '/favicon.ico serves a real .ico file');
   for (const f of ['logo.png', 'logo-emblem.png', 'favicon-32.png', 'favicon-16.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png']) { const a = await C().get('/static/img/' + f); ok(a.status === 200 && /png/.test(a.type) && a.buf.slice(1, 4).toString() === 'PNG', `image served: ${f}`); }
-  r = await C().get('/static/manifest.webmanifest'); ok(r.status === 200 && JSON.parse(r.t).icons.length === 2 && JSON.parse(r.t).short_name === 'My GSRTC', 'web app manifest is served and valid');
+  r = await C().get('/static/manifest.webmanifest'); ok(r.status === 200 && JSON.parse(r.t).icons.length === 2 && JSON.parse(r.t).short_name === 'HR Platform', 'web app manifest is served and valid');
 
   // ---------- admin
   const admin = C();
@@ -77,8 +83,8 @@ class Client {
   // ---------- QR + multiple punches
   const kiran = C(); await kiran.login('kiran@mygsrtc.local', 'Demo@12345');
   const sid = qr.startSession('both', 1);
-  const tok = () => qr.currentToken(qr.activeSession()).token;
-  r = await kiran.get('/a/bogus'); ok(r.status === 400, 'bogus QR token rejected');
+  const tok = () => `demo.${qr.currentToken(qr.activeSession()).token}`;
+  r = await kiran.get('/a/demo.bogus'); ok(r.status === 400, 'bogus QR token rejected');
   r = await kiran.get('/a/' + tok()); ok(/Checked in/.test(r.t), 'scan 1 = check-in');
   r = await kiran.get('/a/' + tok()); ok(/Too soon/.test(r.t), 'immediate re-scan blocked');
   const emp = dbm.get('SELECT id FROM employees WHERE email=?', 'kiran@mygsrtc.local').id;
@@ -131,7 +137,7 @@ class Client {
   r = await ravi.req('POST', `/staff/${raviId}?_csrf=${ravi.csrf}`, fd); ok(r.status === 302, 'profile with photo saved (multipart)');
   const photo = dbm.get('SELECT photo FROM employees WHERE id=?', raviId).photo;
   ok(!!photo && !!dbm.get('SELECT 1 FROM stored_files WHERE name=?', photo), 'photo stored in the database');
-  r = await ravi.get('/files/' + photo); ok(r.status === 200 && /image\/png/.test(r.type) && r.buf.length === png.length, 'photo served back intact');
+  r = await ravi.get('/files/' + photo); const meta = await require('sharp')(r.buf).metadata(); ok(r.status === 200 && /image\/jpeg/.test(r.type) && meta.width === 600 && meta.height === 800, 'photo served back as a 3:4 portrait');
   r = await ravi.get('/idcard-pdf'); ok(r.status === 200 && /pdf/.test(r.type) && r.buf.slice(0, 4).toString() === '%PDF', 'ID card PDF with photo');
   const fd2 = new FormData();
   fd2.append('leave_type_id', '1'); fd2.append('from_date', iso(d)); fd2.append('to_date', iso(d)); fd2.append('reason', 'attach test');
@@ -331,6 +337,81 @@ class Client {
   ok(/input\[type="password"\]/.test(appJs) && /pw-eye/.test(appJs) && /\.pw-eye/.test(css), 'show/hide password button code and styles are shipped');
   r = await C().get('/login'); ok(/type="password"/.test(r.t) && /\/static\/js\/app\.js/.test(r.t), 'login page has a password box and loads the script that adds the eye button');
   r = await admin.get('/account/password'); ok((r.t.match(/type="password"/g) || []).length === 3, 'change-password page has three password boxes (all get the eye)');
+
+  // ---------- repeated or odd query values must not crash a page
+  const names = (page) => ['Ravi Accountant', 'Kiran'].filter((n) => new RegExp('<b>' + n).test(page.t));
+  r = await admin.get('/staff?status=inactive&status=active'); ok(r.status === 200 && names(r).join() === 'Kiran', 'staff list: a repeated status uses the first value');
+  for (const p of ['/staff?dept=abc', '/staff?dept=1e999', '/staff?desig=1.5', '/staff?dept=1&dept=2', '/directory?dept=abc', '/attendance?dept=1e999', '/calendar?dept=1.5', '/reports/register?dept=1e999', '/reports/daily?dept=1.5', '/reports/yearly?dept=1e999', '/reports/leavebalance?dept=1.5', '/reports/leaveregister?dept=1e999', '/reports/exceptions?dept=1.5', '/attendance/manual?emp=1&emp=2', '/attendance/manual?emp=abc', '/calendar?date=9999-99-99', '/staff/1?month=9999-99']) {
+    r = await admin.get(p); ok(r.status === 200, `odd query value: GET ${p} -> ${r.status}`);
+  }
+  r = await admin.get('/audit?action=staff_delete&action=nothing'); ok(r.status === 200 && /class="badge">staff_delete</.test(r.t), 'audit log: a repeated action uses the first value');
+  for (const page of ['1e999', '1.01', '1e30']) { r = await admin.get('/audit?page=' + page); ok(r.status === 200 && /Page 1 of/.test(r.t), `audit log: page=${page} shows page 1`); }
+
+  // ---------- a company name sent twice
+  await admin.get('/settings');
+  r = await admin.post('/settings/general', { ...good, org_name: ['First', 'Second'] });
+  ok(r.status === 302 && dbm.setting('org_name') === 'My GSRTC', 'company name sent twice is refused, not a crash');
+  r = await admin.get('/settings'); ok(/Organisation name is required/.test(r.t), 'and the reason is shown');
+
+  // ---------- ID card button only for those who may open the card
+  await dir.get('/'); await ad.get('/');
+  const cardLink = (page, id) => page.t.includes('href="/idcard/' + id + '"');
+  for (const [who, client] of [['Director', dir], ['Assistant Director', ad]]) {
+    r = await client.get('/staff/' + adminEmpId); ok(r.status === 200 && !cardLink(r, adminEmpId), who + ' gets no ID card button on someone else\'s profile');
+  }
+  const dirEmpId = dbm.get('SELECT id FROM employees WHERE email=?', 'director@mygsrtc.local').id;
+  r = await dir.get('/staff/' + dirEmpId); ok(cardLink(r, dirEmpId), 'Director still gets the button on their own profile');
+  r = await admin.get('/staff/' + dirEmpId); ok(cardLink(r, dirEmpId), 'Administration still gets the button on any profile');
+
+  // ---------- changing the password signs out the other devices only
+  const here = C(); await here.login('meena@mygsrtc.local', 'Demo@12345');
+  const there = C(); await there.login('meena@mygsrtc.local', 'Demo@12345');
+  ok((await there.get('/notifications')).status === 200, 'second device is signed in');
+  await here.get('/account/password');
+  r = await here.post('/account/password', { current: 'Demo@12345', next: 'Meena@54321', confirm: 'Meena@54321' }); ok(r.status === 302 && r.loc === '/', 'password changed');
+  r = await here.get('/notifications'); ok(r.status === 200, 'the session that changed the password stays signed in');
+  r = await there.get('/notifications'); ok(r.status === 302 && r.loc === '/login', 'other sessions are signed out');
+  r = await ravi.get('/notifications'); ok(r.status === 200, 'other people stay signed in');
+
+  // ---------- date limits are checked before any list of dates is built
+  const realRange = T.range;
+  let longest = 0; // most days any request listed
+  T.range = (a, b) => { const days = realRange(a, b); longest = Math.max(longest, days.length); return days; };
+  r = await ravi.get('/leave/preview?from=2026-01-01&to=2999-12-31');
+  ok(r.status === 200 && JSON.parse(r.t).days === 0 && longest <= 366, `leave preview refuses a huge range without listing it (${longest} days listed)`);
+  r = await ravi.get('/leave/preview?from=2026-01-01&to=2027-01-02'); ok(JSON.parse(r.t).days === 0, 'preview: 367 days is over the limit');
+  r = await ravi.get('/leave/preview?from=2026-01-01&to=2027-01-01'); ok(JSON.parse(r.t).days > 0, 'preview: 366 days is still counted');
+  longest = 0;
+  await ravi.get('/leave/apply');
+  r = await ravi.post('/leave/apply', { leave_type_id: '1', from_date: T.today(), to_date: '2999-12-31', reason: 'too long' });
+  ok(r.status === 422 && /more than 180 days/.test(r.t) && longest <= 366, `leave application refuses a huge range without listing it (${longest} days listed)`);
+  T.range = realRange;
+  // run apart with a time limit: a loop that never ends must fail the test, not hang it
+  const ends = (a, b) => new Promise((done) => require('child_process').execFile(process.execPath, ['-e', `require(${JSON.stringify(require.resolve('../src/time'))}).range('${a}','${b}')`], { timeout: 5000 }, (err) => done(!err)));
+  ok(await ends('9999-12-31', '9999-12-31'), 'a date range ending on 9999-12-31 finishes');
+  ok(await ends('-000001-12', '0000-01-02'), 'a date range starting before year 0 finishes');
+
+  // ---------- the scan page reads the QR links the server makes (runs the real public/js/scan.js)
+  const scanJs = require('fs').readFileSync(require.resolve('../public/js/scan.js'), 'utf8');
+  const openedFor = (data) => { // feed one decoded QR through the photo option; returns where the browser is sent
+    const els = {};
+    const el = () => ({ hidden: true, files: [{}], on: {}, addEventListener(t, f) { this.on[t] = f; }, getAttribute: () => '', getContext: () => ({ drawImage() {}, getImageData: () => ({}) }) });
+    const window = { addEventListener() {}, jsQR: () => ({ data }), location: { href: '' } };
+    require('vm').runInNewContext(scanJs, {
+      window, navigator: {}, document: { getElementById: (id) => els[id] || (els[id] = el()) },
+      URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
+      Image: class { set src(v) { this.width = this.height = 100; this.onload(); } },
+    });
+    els.qrPhoto.on.change();
+    return window.location.href;
+  };
+  const scanReq = { protocol: 'https', hostname: 'hr.example.test', headers: { host: 'hr.example.test' }, get: () => 'hr.example.test', app: { locals: {} } };
+  for (const slug of ['abc', 'demo', 'a-very-long-company-code-30chr']) {
+    const token = require('crypto').randomBytes(24).toString('base64url');
+    const url = tenant.runAs({ ...company, slug }, () => qr.scanUrl(scanReq, token));
+    ok(openedFor(url) === `/a/${slug}.${token}`, `scan page opens the QR link for a ${slug.length}-character company code`);
+  }
+  ok(openedFor('https://example.test/somewhere-else') === '', 'scan page ignores a QR code that is not an attendance link');
 
   // ---------- clear test data (runs last: it wipes data)
   const cnt = (sql) => dbm.get(sql).c;

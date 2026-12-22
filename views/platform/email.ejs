@@ -1,0 +1,13 @@
+<%- include('_head') %>
+<div class="card">
+  <h2>Email notifications (Google SMTP)</h2>
+  <% if (!s.configured) { %>
+    <div class="notice">Not configured. In <code>.env</code> (or your host's environment variables) set <code>SMTP_USER</code> to the Gmail address and <code>SMTP_PASS</code> to a Google <b>app password</b>, then restart.</div>
+  <% } else { %><p><span class="badge b-ok">Configured</span> <%= from ? 'Sending as ' + from : '' %></p><% } %>
+  <dl class="kv"><dt>Sent</dt><dd><%= s.sent %></dd><dt>Waiting</dt><dd><%= s.queued %></dd><dt>Failed</dt><dd><%= s.failed %></dd><% if (s.lastError) { %><dt>Last error</dt><dd><%= s.lastError %></dd><% } %></dl>
+  <div class="row mt">
+    <form method="post" action="/platform/email/test"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn" type="submit">Send me a test email</button></form>
+    <form method="post" action="/platform/email/retry"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn alt" type="submit">Send waiting messages now</button></form>
+  </div>
+</div>
+<%- include('_foot') %>

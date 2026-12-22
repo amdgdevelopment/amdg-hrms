@@ -3,7 +3,7 @@ const { get, all, run } = require('../db');
 const { requireRole } = require('../auth');
 const { audit } = require('../audit');
 const { notifyAll } = require('../notify');
-const { lists, flash } = require('../util');
+const { lists, flash, intParam } = require('../util');
 const T = require('../time');
 
 const TYPES = { holiday: 'Holiday', meeting: 'Meeting', event: 'Event', training: 'Training', deadline: 'Deadline' };
@@ -49,7 +49,7 @@ function itemsFor(from, to, dept) {
 router.get('/calendar', (req, res) => {
   const view = ['month', 'week', 'day'].includes(req.query.view) ? req.query.view : 'month';
   const date = T.isDate(req.query.date) ? req.query.date : T.today();
-  const dept = Number(req.query.dept) || 0;
+  const dept = intParam(req.query.dept);
   let from, to, prev, next, label;
   if (view === 'month') {
     const ym = date.slice(0, 7);

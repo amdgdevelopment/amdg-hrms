@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#17324D">
+<meta name="application-name" content="<%= platformName %>">
+<title><%= title %> · <%= platformName %></title>
+<link rel="stylesheet" href="/static/css/app.css">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/static/img/favicon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/img/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+</head>
+<body class="<%= platformAdmin ? 'console' : 'guest' %>" data-csrf="<%= csrf %>">
+<a class="skip" href="#content">Skip to content</a>
+<% if (platformAdmin) {
+  const on = (p) => p === '/platform' ? /^\/platform(\/?$|\/companies)/.test(path) : path.startsWith(p);
+%>
+<header class="pbar">
+  <img src="/static/img/logo-emblem.png" alt="" width="32" height="32">
+  <b><%= platformName %> · Main administrator</b>
+  <nav aria-label="Main">
+    <% [['/platform', 'Companies'], ['/platform/plans', 'Plans'], ['/platform/email', 'Email'], ['/platform/activity', 'Activity'], ['/platform/password', 'Password']].forEach(([href, label]) => { %>
+      <a href="<%= href %>"<%- on(href) ? ' class="on" aria-current="page"' : '' %>><%= label %></a>
+    <% }) %>
+  </nav>
+  <form method="post" action="/platform/logout"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn sm amber" type="submit">Sign out</button></form>
+</header>
+<main class="pwrap" id="content" tabindex="-1">
+<% } else { %>
+<main class="guest-wrap" id="content" tabindex="-1">
+<% } %>
+<% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>

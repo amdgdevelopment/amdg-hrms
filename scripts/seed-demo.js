@@ -1,8 +1,19 @@
 // Optional: creates demo accounts for testing. Run:  npm run seed:demo
 require('dotenv').config();
 const { get, createEmployeeWithUser, run } = require('../src/db');
+const saas = require('../src/saas');
+const tenant = require('../src/tenant');
+
+// Creates (once) a demo company with code "demo" and fills it with sample people.
+function demoCompany(adminPassword = 'Demo@12345', mustChange = 0) {
+  return saas.companyBySlug('demo') || saas.createCompany({ company: 'Demo Company', slug: 'demo', name: 'Demo Administrator', email: 'admin@mygsrtc.local', password: adminPassword }, { mustChange });
+}
 
 function seed() {
+  return tenant.runAs(demoCompany(), seedPeople);
+}
+
+function seedPeople() {
   const PASSWORD = 'Demo@12345';
   const people = [
     { name: 'Dr. Director', email: 'director@mygsrtc.local', role: 'director', designation: 'Director', department: 'Administration' },
@@ -24,8 +35,8 @@ function seed() {
     }
     console.log('added sample holidays');
   }
-  console.log(`\nDemo password for all demo accounts: ${PASSWORD}`);
+  console.log(`\nCompany code: demo   Administrator: admin@mygsrtc.local\nDemo password for all demo accounts: ${PASSWORD}`);
 }
 
-module.exports = { seed, PASSWORD: 'Demo@12345' };
+module.exports = { seed, demoCompany, PASSWORD: 'Demo@12345' };
 if (require.main === module) seed();

@@ -1,0 +1,23 @@
+<%- include('partials/head') %>
+<div class="card">
+  <h2><%= c.name %></h2>
+  <dl class="kv">
+    <dt>Company code</dt><dd><b><%= c.slug %></b></dd>
+    <dt>Status</dt><dd><span class="badge <%= state === 'active' ? 'b-ok' : state === 'trial' ? 'b-info' : 'b-err' %>"><%= state %></span></dd>
+    <dt>Plan</dt><dd><%= plan.name %></dd>
+    <dt><%= state === 'trial' ? 'Trial ends' : 'Paid until' %></dt><dd><%= T.fmtDate(ends) || '–' %></dd>
+    <dt>Active staff</dt><dd><%= used %> of <%= plan.max_staff %></dd>
+  </dl>
+</div>
+<div class="card">
+  <h2>Plans</h2>
+  <div class="tbl-wrap"><table><tr><th>Plan</th><th class="num">Active staff</th><th class="num">Price per month</th></tr>
+    <% plans.forEach((p) => { %><tr><td><%= p.name %><% if (p.id === plan.id) { %> <span class="badge b-info">current</span><% } %></td><td class="num"><%= p.max_staff %></td><td class="num">₹<%= p.price_month %></td></tr><% }) %></table></div>
+  <p class="mute">To renew or change plan, contact us<%= contact ? ' at ' + contact : '' %>.</p>
+</div>
+<div class="card">
+  <h2>Payments</h2>
+  <% if (!payments.length) { %><p class="mute">No payments recorded yet.</p><% } else { %><div class="tbl-wrap"><table><tr><th>Date</th><th>Plan</th><th class="num">Months</th><th class="num">Amount</th><th>Paid until</th></tr>
+    <% payments.forEach((p) => { %><tr><td><%= T.fmtDate(p.created_at.slice(0, 10)) %></td><td><%= p.plan %></td><td class="num"><%= p.months %></td><td class="num">₹<%= p.amount %></td><td><%= T.fmtDate(p.paid_until) %></td></tr><% }) %></table></div><% } %>
+</div>
+<%- include('partials/foot') %>

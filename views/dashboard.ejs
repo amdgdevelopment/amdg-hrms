@@ -17,6 +17,7 @@
     </div>
   </div>
   <%- include('partials/my-location') %>
+  <h2 class="section">This month</h2>
   <div class="grid g4">
     <div class="stat ok"><b><%= monthTotals.present %></b><span>Days present this month</span></div>
     <div class="stat warn"><b><%= monthTotals.LT %></b><span>Late arrivals</span></div>
@@ -46,24 +47,28 @@
   </div>
 <% } else { %>
   <% if (isOffDay) { %><div class="notice">Today is a holiday or weekly off, so attendance is not expected.</div><% } %>
-  <div class="grid g4">
+  <h2 class="section">Today</h2>
+  <div class="grid g3">
     <div class="stat info"><b><%= counts.total %></b><span>Staff tracked</span></div>
     <div class="stat ok"><b><%= counts.present %></b><span>Present today</span></div>
     <div class="stat err"><b><%= counts.absent %></b><span>Absent</span></div>
     <div class="stat info"><b><%= counts.onLeave %></b><span>On leave</span></div>
     <div class="stat warn"><b><%= counts.late %></b><span>Late arrivals</span></div>
     <div class="stat warn"><b><%= counts.notOut %></b><span>Not checked out</span></div>
+  </div>
+  <h2 class="section">Requests and accounts</h2>
+  <div class="grid g4">
     <div class="stat"><b><%= pendingLeaves %></b><span>Leave requests open</span></div>
     <% if (user.role === 'admin') { %><div class="stat"><b><%= staffCount %></b><span>Active accounts</span></div><% } %>
   </div>
   <div class="grid g-main mt">
     <div>
       <% if (user.role === 'admin') { %>
-      <%- include('partials/my-location') %>
       <div class="card row between">
         <div><h2 class="mb0">Attendance QR</h2><span class="mute"><%= session ? 'A ' + (session.kind === 'in' ? 'check-in' : 'check-out') + ' session is running.' : 'No session is running.' %></span></div>
         <a class="btn amber" href="/attendance/session"><%= session ? 'Open QR screen' : 'Start attendance' %></a>
       </div>
+      <%- include('partials/my-location') %>
       <% } %>
       <% if (typeof geo !== 'undefined') { %><%- include('partials/loc-card') %><% } %>
       <% if (typeof awaiting !== 'undefined') { %>

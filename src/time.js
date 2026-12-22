@@ -26,7 +26,10 @@ function daysInMonth(ym) { const [y, m] = ym.split('-').map(Number); return new 
 function monthDates(ym) {
   return Array.from({ length: daysInMonth(ym) }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`);
 }
-function range(a, b) { const r = []; for (let d = a; d <= b; d = addDays(d, 1)) r.push(d); return r; }
+// Stops at the edges of four-digit years: beyond them the strings no longer sort, and the loop would never end.
+function range(a, b) { const r = []; for (let d = a; d <= b && /^\d/.test(d); d = addDays(d, 1)) r.push(d); return r; }
+// Number of days from a to b, both included. Use it to check a limit before building a range.
+const spanDays = (a, b) => (toUTC(b) - toUTC(a)) / 86400000 + 1;
 function addMonths(ym, n) {
   const [y, m] = ym.split('-').map(Number);
   const d = new Date(Date.UTC(y, m - 1 + n, 1));
@@ -44,11 +47,11 @@ function fmtDur(m) { m = Math.round(Number(m) || 0); return m <= 0 ? '0h 00m' : 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function monthLabel(ym) { const [y, m] = ym.split('-').map(Number); return `${MONTHS[m - 1]} ${y}`; }
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
-const isMonth = (s) => /^\d{4}-\d{2}$/.test(String(s || ''));
+const isDate = (s) => /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(s || ''));
+const isMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(s || ''));
 const isTime = (s) => /^\d{2}:\d{2}(:\d{2})?$/.test(String(s || ''));
 
 module.exports = {
-  TZ, today, nowTime, stamp, thisMonth, thisYear, addDays, dow, daysInMonth, monthDates, range,
+  TZ, today, nowTime, stamp, thisMonth, thisYear, addDays, dow, daysInMonth, monthDates, range, spanDays,
   addMonths, mins, fmtDur, fmtDate, fmtTime, fmtStamp, monthLabel, MONTHS, DAY_NAMES, isDate, isMonth, isTime,
 };

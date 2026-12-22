@@ -10,14 +10,26 @@
 
   // Mobile menu
   var btn = document.getElementById('menuBtn'), side = document.getElementById('side');
-  if (btn && side) btn.addEventListener('click', function () { side.classList.toggle('open'); });
+  var setMenu = function (open) {
+    side.classList.toggle('open', open);
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  if (btn && side) btn.addEventListener('click', function () {
+    var open = !side.classList.contains('open');
+    setMenu(open);
+    var first = side.querySelector('nav a');
+    if (open && first) first.focus({ preventScroll: true });
+  });
 
-  // Mobile drawer: tap outside / pick a link closes it; swipe from the left edge opens, swipe left closes
+  // Mobile drawer: tap outside / pick a link / Escape closes it; swipe from the left edge opens, swipe left closes
   if (side) {
     document.addEventListener('click', function (e) {
-      if (side.classList.contains('open') && !side.contains(e.target) && e.target !== btn && !(btn && btn.contains(e.target))) side.classList.remove('open');
+      if (side.classList.contains('open') && !side.contains(e.target) && e.target !== btn && !(btn && btn.contains(e.target))) setMenu(false);
     });
-    side.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('nav a')) side.classList.remove('open'); });
+    side.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('nav a')) setMenu(false); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && side.classList.contains('open')) { setMenu(false); if (btn) btn.focus(); }
+    });
     var sx = 0, sy = 0, tracking = false;
     document.addEventListener('touchstart', function (e) {
       var t = e.touches[0]; sx = t.clientX; sy = t.clientY;
@@ -27,8 +39,8 @@
       if (!tracking) return; tracking = false;
       var t = e.changedTouches[0], dx = t.clientX - sx, dy = Math.abs(t.clientY - sy);
       if (dy > 60 || Math.abs(dx) < 60) return;
-      if (dx > 0 && !side.classList.contains('open') && sx < 22) side.classList.add('open');
-      else if (dx < 0 && side.classList.contains('open')) side.classList.remove('open');
+      if (dx > 0 && !side.classList.contains('open') && sx < 22) setMenu(true);
+      else if (dx < 0 && side.classList.contains('open')) setMenu(false);
     }, { passive: true });
   }
 
@@ -120,8 +132,5 @@
     });
   });
 
-  // Dismiss flash
-  var al = document.querySelector('.alert.ok');
-  if (al) setTimeout(function () { al.style.opacity = '.0'; }, 12000);
   window.__csrf = csrf;
 })();

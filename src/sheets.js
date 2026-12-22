@@ -3,6 +3,7 @@
 const { get, all, run, setting } = require('./db');
 const T = require('./time');
 const punchLib = require('./punches');
+const tenant = require('./tenant');
 let waitUntil = null;
 try { ({ waitUntil } = require('@vercel/functions')); } catch { /* not on Vercel */ }
 // On serverless the function may freeze once the response is sent, so keep it alive until the sheet send finishes.
@@ -10,8 +11,9 @@ const background = (p) => { const q = p.catch(() => {}); if (process.env.VERCEL 
 
 function config() {
   return {
-    url: setting('sheets_webhook_url') || process.env.SHEETS_WEBHOOK_URL || '',
-    secret: setting('sheets_secret') || process.env.SHEETS_SECRET || '',
+    // Per company only: a shared fallback would put every company's attendance in one sheet.
+    url: setting('sheets_webhook_url') || '',
+    secret: setting('sheets_secret') || '',
   };
 }
 
@@ -54,10 +56,11 @@ function enqueue(attId) {
   background(flush());
 }
 
-let flushing = false;
+const flushing = new Set(); // companies being sent right now
 async function flush() {
-  if (flushing || !config().url) return { sent: 0 };
-  flushing = true;
+  const key = tenant.key();
+  if (flushing.has(key) || !config().url) return { sent: 0 };
+  flushing.add(key);
   let sent = 0;
   try {
     // Only the newest queue entry per attendance row matters; older ones are collapsed.
@@ -81,7 +84,7 @@ async function flush() {
         break; // stop on first failure, retry later
       }
     }
-  } finally { flushing = false; }
+  } finally { flushing.delete(key); }
   return { sent };
 }
 
@@ -106,6 +109,9 @@ function requeueMonth(ym) {
   return rows.length;
 }
 
-function start() { setInterval(() => flush().catch(() => {}), 120000).unref(); }
+function flushAll() {
+  for (const c of tenant.platform(() => all("SELECT * FROM companies WHERE status='active'"))) tenant.runAs(c, () => flush().catch(() => {}));
+}
+function start() { setInterval(() => { try { flushAll(); } catch (e) { console.error('[sheets]', e.message); } }, 120000).unref(); }
 
 module.exports = { enqueue, flush, status, test, clearSheet, requeueMonth, start };

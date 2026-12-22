@@ -1,0 +1,17 @@
+<%- include('_head') %>
+<% if (errors.length) { %><div class="alert err" role="alert"><% errors.forEach((e) => { %><div><%= e %></div><% }) %></div><% } %>
+<form class="card" method="post" action="/platform/companies">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <h2>Add company</h2>
+  <div class="form-grid">
+    <div class="field"><label for="company">Company name</label><input id="company" name="company" value="<%= f.company || '' %>" required></div>
+    <div class="field"><label for="slug">Company code</label><input id="slug" name="slug" value="<%= f.slug || '' %>" required autocapitalize="none"><div class="hint">Small letters, numbers and hyphens.</div></div>
+    <div class="field"><label for="name">Administrator name</label><input id="name" name="name" value="<%= f.name || '' %>" required></div>
+    <div class="field"><label for="email">Administrator email</label><input id="email" type="email" name="email" value="<%= f.email || '' %>" required></div>
+    <div class="field"><label for="phone">Mobile (optional)</label><input id="phone" name="phone" value="<%= f.phone || '' %>"></div>
+    <div class="field"><label for="plan_id">Plan</label><select id="plan_id" name="plan_id"><% plans.filter((p) => p.active).forEach((p) => { %><option value="<%= p.id %>"><%= p.name %> (<%= p.max_staff %> staff)</option><% }) %></select></div>
+    <div class="field"><label for="password">Initial password</label><input id="password" name="password" minlength="8" placeholder="Leave blank to generate"></div>
+  </div>
+  <button class="btn" type="submit">Create</button> <a class="btn alt" href="/platform">Cancel</a>
+</form>
+<%- include('_foot') %>

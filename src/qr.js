@@ -3,6 +3,8 @@ const crypto = require('crypto');
 const os = require('os');
 const { get, all, run, setting } = require('./db');
 const T = require('./time');
+const tenant = require('./tenant');
+const secret = require('./secret');
 
 const refreshMs = () => Math.min(60, Math.max(30, Number(setting('qr_refresh_seconds')) || 45)) * 1000;
 const graceMs = () => (Number(setting('qr_ttl_grace_seconds')) || 20) * 1000;
@@ -55,6 +57,9 @@ function currentToken(session) {
   run('DELETE FROM attendance_qr_tokens WHERE expires_at < ?', now - 60000);
   return { token, issued_at: now, expires_at: now + refreshMs() + graceMs(), nextIn: Math.ceil(refreshMs() / 1000) };
 }
+
+// The link inside an attendance QR: <company code>.<random token>
+const scanUrl = (req, token) => `${baseUrl(req)}/a/${tenant.current().slug}.${token}`;
 
 // Server-side validation of a scanned token. Never trusts anything encoded in the QR except the random value.
 function validate(token) {
@@ -130,8 +135,7 @@ function checkLocation(session, pos) {
 }
 
 // A short-lived signed "claim" lets the location step take a minute (permission prompts) after the QR token has rotated.
-const claimKey = () => process.env.SESSION_SECRET || 'dev-only-secret-change-me';
-const sign = (body) => crypto.createHmac('sha256', claimKey()).update('claim|' + body).digest('hex').slice(0, 32);
+const sign = (body) => crypto.createHmac('sha256', secret()).update(`claim|${tenant.key()}|${body}`).digest('hex').slice(0, 32);
 function makeClaim(sessionId, employeeId) {
   const body = `${sessionId}.${employeeId}.${Date.now() + 3 * 60000}`;
   return `${body}.${sign(body)}`;
@@ -147,4 +151,4 @@ function verifyClaim(claim, employeeId) {
   return s && s.active && s.date === T.today() ? s : null;
 }
 
-module.exports = { effectiveOffice, distance: metres, fixedOffice, locationRequired, validCoords, setOfficeLocation, checkLocation, makeClaim, verifyClaim, baseUrl, lanAddresses, activeSession, startSession, endSession, currentToken, validate, ipAllowed };
+module.exports = { scanUrl, effectiveOffice, distance: metres, fixedOffice, locationRequired, validCoords, setOfficeLocation, checkLocation, makeClaim, verifyClaim, baseUrl, lanAddresses, activeSession, startSession, endSession, currentToken, validate, ipAllowed };

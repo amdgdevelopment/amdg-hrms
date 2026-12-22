@@ -17,7 +17,7 @@ async function load() {
   const fresh = fs.existsSync(f.key) && fs.existsSync(f.cert) && fs.existsSync(f.meta) && fs.readFileSync(f.meta, 'utf8') === want;
   if (!fresh) { // (re)issue when missing or when this PC's addresses changed
     const altNames = [...hosts.map((value) => ({ type: 2, value })), ...ips.map((ip) => ({ type: 7, ip })), { type: 7, ip: '127.0.0.1' }];
-    const pems = await selfsigned.generate([{ name: 'commonName', value: 'My GSRTC HRMS' }], {
+    const pems = await selfsigned.generate([{ name: 'commonName', value: 'HR Platform' }], {
       days: 825, keySize: 2048, algorithm: 'sha256', extensions: [{ name: 'subjectAltName', altNames }],
     });
     fs.writeFileSync(f.key, pems.private);

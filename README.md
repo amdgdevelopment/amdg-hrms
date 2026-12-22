@@ -1,28 +1,83 @@
-# My GSRTC – Staff Management & HRMS Portal
+# HR Platform
 
-Staff records, QR attendance, leave with approvals, organisation calendar, announcements, ID cards,
-Excel/PDF reports and an audit log – built from `Staff_Management_HRMS_Portal_Report.pdf` (Phase 1 + 2).
+One portal for many companies: staff records with 3:4 photos, QR attendance with a location check, leave with
+approvals, calendar, announcements, ID cards, Excel/PDF reports, an audit log, subscriptions and email notifications.
 
 ## Run it
 
 ```
 npm install
-copy .env.example .env      # then edit .env (SESSION_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD)
+copy .env.example .env      # then edit .env
 npm start
 ```
 
-The console prints two addresses: `localhost` for this PC, and a **LAN address** (e.g. `http://192.168.1.20:3000`)
-for phones on the same Wi-Fi. Requires Node 22.13+.
+Requires Node 22.13+. The console prints a `localhost` address for this PC and a **LAN address**
+(e.g. `http://192.168.1.20:3000`) for phones on the same Wi-Fi.
 
-First sign-in: the Administrator from `.env` (default `admin@mygsrtc.local` / `Admin@12345`).
-You are forced to change the password immediately.
+Set these in `.env` **before the first start**: `PLATFORM_ADMIN_EMAIL` and `PLATFORM_ADMIN_PASSWORD`
+(the main administrator is created only once).
 
-Optional test accounts: `npm run seed:demo` (director, assistant director and 3 staff, password `Demo@12345`).
-Do **not** use these on a real deployment.
+`npm run seed:demo` adds a test company (code `demo`, `admin@mygsrtc.local` / `Demo@12345`, plus sample staff).
+Do **not** use it on a real deployment.
+
+The address itself (`/`) shows a public homepage that explains the portal and lists the active plans.
+
+## Who does what
+
+| Who | Signs in at | Does |
+|---|---|---|
+| Main administrator | `/platform` | companies, plans, payments, company administrators, support access |
+| Company administrator | `/login` with the company code | staff, settings, office location, attendance, leave |
+| Staff | `/login` with the company code | own profile, attendance, leave |
+
+Each company's data is kept apart: its own SQLite file, or its own Postgres schema.
+
+### A new company
+
+1. The company administrator opens `/register`, chooses a **company code** (e.g. `acme-traders`) and gets a free trial
+   (`TRIAL_DAYS`, default 14).
+2. In **Settings**: office timings, working days, leave types, and the office location on the map.
+3. In **Staff**: add people. Choose each photo and drag or zoom it inside the 3:4 frame. New staff get a temporary
+   password, by email if email is set up.
+
+Set `ALLOW_SIGNUP=0` to close public registration; the main administrator then adds companies.
+
+### Main administrator
+
+Change the password at first sign-in. Open a company to suspend or reactivate it, change its plan or dates, record a
+payment, or add and reset its administrators. **Support access** lets you manage that company's staff, settings and
+location as its administrator; the company's audit log records your email.
+
+## Subscriptions
+
+A company is on **trial**, **active** (paid), **expired** or **suspended**. Expired and suspended companies cannot
+use the portal. Each plan limits the number of active staff. Starting plans, editable under *Platform → Plans*:
+
+| Plan | Active staff | Price per month (₹) |
+|---|---|---|
+| Starter | 25 | 999 |
+| Business | 100 | 2999 |
+| Enterprise | 1000 | 7999 |
+
+There is no payment gateway: collect the money yourself, then record it on the company's page, which extends the
+paid-until date.
+
+## Email (Google SMTP)
+
+1. On the Google account that will send mail, turn on **2-Step Verification**.
+2. *Google Account → Security → App passwords*: create one.
+3. In `.env` set `SMTP_USER` (the Gmail address), `SMTP_PASS` (the app password) and `APP_URL` (the portal's public
+   address, used for links in emails). Restart.
+4. Check with *Platform → Email → send a test*.
+
+Mail covers new accounts and password resets, the portal's notifications, sign-up, payments, suspension and renewal
+reminders (3 days before the end date). Messages are queued and retried up to 5 times. Each company can switch
+notification emails off in its Settings. Gmail limits how many messages an account can send per day, so use a
+dedicated mail service once you have many companies.
 
 ## Daily attendance
 
-1. Admin → **Attendance QR** → *Start check-in* (or check-out). Put that page on an office screen.
+1. Company administrator → **Attendance QR** → *Start check-in* (or check-out). Put that page on an office screen.
 2. Staff scan the QR with their normal **phone camera**, sign in if asked, and the check-in is recorded.
 3. The QR changes every 45 s (30–60 s, configurable). Old screenshots, expired codes, repeat scans and the
    permanent ID-card QR are all rejected by the server.
@@ -50,7 +105,7 @@ Optional: *Settings → Office network check* limits marking to the office Wi-Fi
 
 ## Connect the Google Sheet
 
-The portal database is the main record; each check-in/out is also pushed to your sheet
+Each company connects its own sheet. The portal database is the main record; each check-in/out is also pushed to your sheet
 (`Attendance` tab, one row per employee per day, check-out updates the same row).
 If Google can't be reached, records wait in a queue and are retried every 2 minutes.
 
@@ -65,20 +120,19 @@ Keep the URL and secret private.
 
 ## Deploy to Vercel (cloud)
 
-The same code runs on Vercel with a hosted Postgres instead of the local database file:
+The same code runs on Vercel with a hosted Postgres instead of the local files:
 
-1. Push this repo to GitHub and import it in Vercel (framework: *Other*, no build command).
-2. In the Vercel project: **Storage → Create → Neon (Postgres)** and connect it to the project. This adds `DATABASE_URL` for you.
-3. Add these Environment Variables (copy `.env.example`): `SESSION_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `TZ_NAME`,
-   `SHEETS_WEBHOOK_URL`, `SHEETS_SECRET`.
-4. Deploy. On first start the app creates its tables and the Administrator account.
+1. Push the repo to GitHub and import it in Vercel (framework: *Other*, no build command).
+2. **Storage → Create → Neon (Postgres)** and connect it to the project. This adds `DATABASE_URL`.
+3. Add the variables from `.env.example`: `SESSION_SECRET`, `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD`,
+   `SMTP_USER`, `SMTP_PASS`, `APP_URL`, `TZ_NAME`.
+4. Deploy. The first start creates the tables and the main administrator.
 
-Notes: uploads (photos, documents, leave attachments) are stored inside the database and are limited to 4 MB
-(Vercel's request limit). Attendance is still copied to your Google Sheet by the Apps Script. If Google can't be
-reached the record waits in the queue and is sent with the next scan, or use *Attendance → Resend month*.
-Run `npm test` to check the whole app against an in-memory Postgres.
+Uploads are stored in the database and limited to 4 MB. Vercel has no always-running process, so renewal reminders
+and timed retries do not run there: queued email goes out when the next message is sent. Use an always-on server if
+you need reminders.
 
-## Roles (set per person; Designation is just a job title)
+## Roles inside a company (Designation is just a job title)
 
 | | Administration | Director | Asst. Director | Staff |
 |---|---|---|---|---|
@@ -91,16 +145,23 @@ Run `npm test` to check the whole app against an in-memory Postgres.
 Export / report rights for Director, Assistant Director and Staff are switchable in *Settings → Permissions*.
 Leave workflow is switchable in *Settings*: Assistant Director → Director (default) or either one.
 
-## Data & security notes
+## Data and security
 
-- Database: `data/hrms.db` (SQLite). **Back this folder and `uploads/` up regularly.**
+- Local data is in `data/` (`platform.db` and one file per company in `data/tenants/`). Uploaded files are stored inside
+  these databases. **Back the folder up regularly.** `DATA_DIR` moves it.
 - Passwords are bcrypt-hashed; forms are CSRF-protected; sessions are server-side; failed logins are throttled.
-- Uploaded files are private and only served to people allowed to see them.
-- The server speaks plain HTTP. For access outside the office, put it behind an HTTPS reverse proxy and set `TRUST_PROXY=1`.
-- All times use `TZ_NAME` (default `Asia/Kolkata`).
-- No email is sent; notifications are in-portal and Administration resets passwords. Email can be added later.
+- The server speaks plain HTTP on port 3000. For access over the internet, put it behind an HTTPS reverse proxy and
+  set `TRUST_PROXY=1`.
+- All companies share one timezone, `TZ_NAME` (default `Asia/Kolkata`).
 
-## Before real use
+## Not included yet
 
-Confirm in *Settings*: office timings, grace period, working days, leave types and entitlements,
-holidays (Calendar), departments and designations.
+- Online payments.
+- Email address verification at sign-up, and self-service password reset (an administrator resets passwords).
+- More than one office location per company.
+- Moving data from an older single-company install.
+
+## Tests
+
+`npm test` runs both suites against an in-memory Postgres. To test on SQLite, set `DB_DRIVER=sqlite` and run
+`node scripts/smoke.js` and `node scripts/tenancy.js` one at a time, each with its own empty `DATA_DIR`.

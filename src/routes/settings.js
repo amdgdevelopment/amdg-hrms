@@ -2,13 +2,14 @@ const router = require('express').Router();
 const { get, all, run, setSetting, allSettings } = require('../db');
 const { requireRole } = require('../auth');
 const { audit } = require('../audit');
-const { flash } = require('../util');
+const { flash, one, intParam } = require('../util');
 const sheets = require('../sheets');
 const bcrypt = require('bcryptjs');
 const A = require('../auth');
 const clearData = require('../clearData');
 const T = require('../time');
 const qr = require('../qr');
+const tenant = require('../tenant');
 
 const admin = requireRole('admin');
 const PERMS = [
@@ -31,7 +32,7 @@ router.get('/settings', admin, (req, res) => {
 router.post('/settings/general', admin, (req, res) => {
   const b = req.body;
   const errors = [];
-  if (!String(b.org_name || '').trim()) errors.push('Organisation name is required.');
+  if (typeof b.org_name !== 'string' || !b.org_name.trim()) errors.push('Organisation name is required.');
   if (!/^\d{2}:\d{2}$/.test(b.office_start || '') || !/^\d{2}:\d{2}$/.test(b.office_end || '') || b.office_end <= b.office_start) errors.push('Office end time must be after the start time.');
   const grace = Number(b.grace_minutes);
   if (!Number.isFinite(grace) || grace < 0 || grace > 180) errors.push('Grace minutes must be between 0 and 180.');
@@ -50,8 +51,11 @@ router.post('/settings/general', admin, (req, res) => {
   if (!days.length) errors.push('Select at least one working day.');
   if (errors.length) { flash(req, 'err', errors.join(' ')); return res.redirect('/settings'); }
   const before = allSettings();
-  const set = { org_name: b.org_name.trim(), tagline: String(b.tagline || '').trim(), office_start: b.office_start, office_end: b.office_end, grace_minutes: grace, half_day_hours: half, working_days: days.join(','), qr_refresh_seconds: qrs, allowed_ip_prefixes: String(b.allowed_ip_prefixes || '').trim(), approval_mode: b.approval_mode, location_check: b.location_check ? '1' : '0', location_radius_m: radius, office_lat: oLat, office_lng: oLng };
+  const set = { org_name: b.org_name.trim().slice(0, 100), tagline: String(b.tagline || '').trim(), office_start: b.office_start, office_end: b.office_end, grace_minutes: grace, half_day_hours: half, working_days: days.join(','), qr_refresh_seconds: qrs, allowed_ip_prefixes: String(b.allowed_ip_prefixes || '').trim(), approval_mode: b.approval_mode, location_check: b.location_check ? '1' : '0', location_radius_m: radius, office_lat: oLat, office_lng: oLng, email_notifications: b.email_notifications ? '1' : '0' };
   for (const [k, v] of Object.entries(set)) setSetting(k, v);
+  // The main administrator's lists and emails use the company record, so keep its name in step.
+  const companyId = req.company.id;
+  tenant.platform(() => run('UPDATE companies SET name=? WHERE id=?', set.org_name, companyId));
   audit(req, 'settings_update', 'settings', null, { changed: Object.keys(set).filter((k) => String(before[k]) !== String(set[k])) });
   flash(req, 'ok', 'Settings saved.');
   res.redirect('/settings');
@@ -137,6 +141,7 @@ router.post('/settings/leave-types/:id', admin, (req, res) => {
 // ---- clear test data (password + typed confirmation; always audited)
 router.post('/settings/clear-data', admin, async (req, res) => {
   const back = '/settings#cleardata';
+  if (req.support) { flash(req, 'err', 'Only the company\'s own administrator can clear data.'); return res.redirect(back); }
   const scopes = [].concat(req.body.scope || []).filter((x) => clearData.SCOPES.includes(x));
   const alsoSheet = req.body.sheet === '1';
   const key = 'clear-' + req.user.id;
@@ -163,8 +168,9 @@ router.post('/settings/clear-data', admin, async (req, res) => {
 
 // ---- audit log
 router.get('/audit', admin, (req, res) => {
-  const { q = '', action = '' } = req.query;
-  const page = Math.max(1, Number(req.query.page) || 1);
+  const { q = '' } = req.query;
+  const action = one(req.query.action);
+  const page = Math.max(1, intParam(req.query.page));
   const where = ['1=1'], p = [];
   if (q) { where.push('(a.details LIKE ? OR e.name LIKE ? OR a.entity LIKE ?)'); p.push(...Array(3).fill(`%${q}%`)); }
   if (action) { where.push('a.action=?'); p.push(action); }

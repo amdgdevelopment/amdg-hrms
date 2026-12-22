@@ -1,5 +1,6 @@
 // Permanently removes one person and everything linked to them. Used by "Delete this staff record" and "Clear test data".
 const { get, all, run, tx } = require('./db');
+const { dropSessions } = require('./auth');
 
 function deleteEmployee(id) {
   const emp = get('SELECT e.id, e.photo, u.id AS user_id FROM employees e LEFT JOIN users u ON u.employee_id=e.id WHERE e.id=?', id);
@@ -25,7 +26,7 @@ function deleteEmployee(id) {
     for (const f of files) run('DELETE FROM stored_files WHERE name=?', f);
     if (emp.user_id) {
       run('DELETE FROM notifications WHERE user_id=?', emp.user_id);
-      run('DELETE FROM sessions WHERE sess LIKE ? OR sess LIKE ?', `%"userId":${emp.user_id},%`, `%"userId":${emp.user_id}}%`);
+      dropSessions(emp.user_id);
     }
     run('UPDATE employees SET reporting_officer_id=NULL WHERE reporting_officer_id=?', id);
     run('DELETE FROM users WHERE employee_id=?', id);

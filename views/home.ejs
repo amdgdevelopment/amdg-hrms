@@ -1,0 +1,71 @@
+<%- include('partials/head') %>
+<div class="home">
+  <header class="home-bar">
+    <span class="home-brand"><img src="/static/img/logo-emblem.png" alt="" width="40" height="40"><b><%= platformName %></b></span>
+    <nav aria-label="Homepage">
+      <a href="#features">Features</a>
+      <a href="#start">Getting started</a>
+      <a href="#plans">Plans</a>
+      <a class="btn amber" href="/login">Sign in</a>
+    </nav>
+  </header>
+
+  <section class="home-hero">
+    <div>
+      <h1>Run your staff, attendance and leave in one place</h1>
+      <p><%= platformName %> is one portal for many companies. Each company has its own administrator, staff and records, kept apart from every other company.</p>
+      <p class="home-cta">
+        <% if (signupOpen) { %><a class="btn amber" href="/register">Register your company</a><% } %>
+        <a class="btn alt" href="/login">Sign in</a>
+      </p>
+      <% if (signupOpen) { %><p class="home-note">Free for <%= days %> days.</p><% } %>
+    </div>
+    <img class="home-logo" src="/static/img/logo.png" alt="AMDG Group logo" width="260" height="260">
+  </section>
+
+  <section class="home-sec" id="features">
+    <h2>What you can do</h2>
+    <div class="home-grid">
+      <article><h3>Staff records</h3><p>Profiles with a 3:4 photo you crop while uploading, departments, designations and a staff directory.</p></article>
+      <article><h3>QR attendance</h3><p>Staff scan a changing QR code on the office screen with their phone to check in and out.</p></article>
+      <article><h3>Office location</h3><p>Set the office on a map. A check-in can then be limited to people within your chosen distance of it.</p></article>
+      <article><h3>Leave</h3><p>Staff apply online, the director or assistant director approves, and balances update.</p></article>
+      <article><h3>Calendar and announcements</h3><p>Publish holidays, events and notices to everyone in the company.</p></article>
+      <article><h3>ID cards and reports</h3><p>Digital ID cards, and attendance and leave reports you can export to Excel or PDF.</p></article>
+      <article><h3>Email notifications</h3><p>Account details, leave decisions and announcements can also go out by email.</p></article>
+      <article><h3>Audit log</h3><p>A record of who changed what, visible to the company administrator.</p></article>
+    </div>
+  </section>
+
+  <section class="home-sec" id="start">
+    <h2>Getting started</h2>
+    <ol class="home-steps">
+      <li><b>Register your company.</b> Choose a company code. You become the company's administrator.</li>
+      <li><b>Set up the office.</b> Enter working hours, working days and leave types, and mark the office on the map.</li>
+      <li><b>Add your staff.</b> Each person gets a temporary password and signs in with the company code.</li>
+      <li><b>Start attendance.</b> Open the QR screen at the office and staff scan it as they arrive and leave.</li>
+    </ol>
+  </section>
+
+  <section class="home-sec">
+    <h2>Who does what</h2>
+    <div class="home-grid three">
+      <article><h3>Company administrator</h3><p>Manages staff, settings, office location, attendance and the subscription.</p></article>
+      <article><h3>Directors</h3><p>See staff and attendance, and approve leave.</p></article>
+      <article><h3>Staff</h3><p>Mark attendance, apply for leave, and see their own records and ID card.</p></article>
+    </div>
+  </section>
+
+  <section class="home-sec" id="plans">
+    <h2>Plans</h2>
+    <div class="home-grid three">
+      <% plans.forEach((p) => { %><article class="home-plan"><h3><%= p.name %></h3>
+        <p class="home-price">₹<%= Number(p.price_month).toLocaleString('en-IN') %> <small>per month</small></p>
+        <p>Up to <%= p.max_staff %> active staff</p></article><% }) %>
+    </div>
+    <p class="home-note">Payment is arranged with us directly; there is no online checkout.<% if (salesEmail) { %> Write to <a href="mailto:<%= salesEmail %>"><%= salesEmail %></a>.<% } %></p>
+  </section>
+
+  <footer class="home-foot">© <%= T.today().slice(0, 4) %> <%= platformName %></footer>
+</div>
+<%- include('partials/foot') %>

@@ -215,12 +215,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at TEXT
 );
 
-CREATE TABLE IF NOT EXISTS sessions (
-  sid     TEXT PRIMARY KEY,
-  sess    TEXT NOT NULL,
-  expires BIGINT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS sheet_sync_queue (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   attendance_id INTEGER NOT NULL,

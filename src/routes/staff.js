@@ -2,10 +2,12 @@ const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { get, all, run, tx, nextEmpCode, ensureBalances } = require('../db');
-const { requireRole } = require('../auth');
+const { requireRole, dropSessions } = require('../auth');
+const saas = require('../saas');
+const mailer = require('../mailer');
 const { audit } = require('../audit');
 const { notify } = require('../notify');
-const { photoUpload, docUpload, safeUpload, storeFile, lists, flash } = require('../util');
+const { photoUpload, docUpload, safeUpload, storeFile, lists, flash, one, intParam } = require('../util');
 const leave = require('../leaveCalc');
 const { deleteEmployee } = require('../staffDelete');
 const att = require('../attendanceStatus');
@@ -45,11 +47,12 @@ function validate(b, ignoreId) {
 
 // ------------------------------------------------------------ list
 router.get('/staff', viewers, (req, res) => {
-  const { q = '', dept = '', desig = '', status = '' } = req.query;
+  const { q = '', dept = '', desig = '' } = req.query;
+  const status = one(req.query.status);
   const where = ['1=1'], p = [];
   if (q) { where.push('(e.name LIKE ? OR e.emp_code LIKE ? OR e.email LIKE ? OR e.mobile LIKE ?)'); p.push(...Array(4).fill(`%${q}%`)); }
-  if (dept) { where.push('e.department_id=?'); p.push(Number(dept)); }
-  if (desig) { where.push('e.designation_id=?'); p.push(Number(desig)); }
+  if (dept) { where.push('e.department_id=?'); p.push(intParam(dept)); }
+  if (desig) { where.push('e.designation_id=?'); p.push(intParam(desig)); }
   if (status) { where.push('u.status=?'); p.push(status); }
   const rows = all(`${SELECT_EMP} WHERE ${where.join(' AND ')} ORDER BY e.emp_code`, ...p);
   res.render('staff/list', { title: 'Staff', rows, q, dept, desig, status, ...lists() });
@@ -57,6 +60,8 @@ router.get('/staff', viewers, (req, res) => {
 
 // ------------------------------------------------------------ create
 router.get('/staff/new', requireRole('admin'), (req, res) => {
+  const full = saas.staffLimitError(req.company);
+  if (full) { flash(req, 'err', full); return res.redirect('/staff'); }
   res.render('staff/form', { title: 'Add staff', emp: { role: 'staff', employment_type: 'Full-time', doj: T.today() }, isNew: true, errors: [], ...formLists() });
 });
 
@@ -65,6 +70,8 @@ router.post('/staff', requireRole('admin'), safeUpload(photoUpload, 'photo'), (r
   const errors = validate(b);
   if (req.uploadError) errors.push(req.uploadError);
   if (!ROLES.includes(b.role)) errors.push('Choose a valid role.');
+  const full = saas.staffLimitError(req.company);
+  if (full) errors.push(full);
   if (errors.length) return res.status(422).render('staff/form', { title: 'Add staff', emp: b, isNew: true, errors, ...formLists() });
   const pw = clean(b.password) || tempPassword();
   if (pw.length < 8) return res.status(422).render('staff/form', { title: 'Add staff', emp: b, isNew: true, errors: ['Password must be at least 8 characters.'], ...formLists() });
@@ -83,7 +90,8 @@ router.post('/staff', requireRole('admin'), safeUpload(photoUpload, 'photo'), (r
     return empId;
   });
   audit(req, 'staff_create', 'employee', id, { name: b.name, role: b.role });
-  flash(req, 'ok', `Staff added. Login: ${clean(b.email) || clean(b.mobile)}  |  Temporary password: ${pw}  (they must change it at first login). Note it down now – it is not shown again.`);
+  const emailed = mailer.accountEmail({ to: clean(b.email), name: clean(b.name), loginId: clean(b.email), password: pw });
+  flash(req, 'ok', `${emailed ? 'The login details were emailed. ' : ''}Staff added. Login: ${clean(b.email) || clean(b.mobile)}  |  Temporary password: ${pw}  (they must change it at first login). Note it down now – it is not shown again.`);
   res.redirect(`/staff/${id}`);
 });
 
@@ -94,7 +102,7 @@ router.get('/directory', (req, res) => {
   const { q = '', dept = '' } = req.query;
   const where = ['u.status=\'active\''], p = [];
   if (q) { where.push('(e.name LIKE ? OR g.name LIKE ? OR e.emp_code LIKE ?)'); p.push(...Array(3).fill(`%${q}%`)); }
-  if (dept) { where.push('e.department_id=?'); p.push(Number(dept)); }
+  if (dept) { where.push('e.department_id=?'); p.push(intParam(dept)); }
   const rows = all(`${SELECT_EMP} WHERE ${where.join(' AND ')} ORDER BY e.name`, ...p);
   res.render('staff/directory', { title: 'Staff directory', rows, q, dept, ...lists() });
 });
@@ -174,8 +182,14 @@ router.post('/staff/:id/status', requireRole('admin'), (req, res) => {
   const status = req.body.status;
   if (!['active', 'inactive', 'suspended'].includes(status)) return res.redirect(`/staff/${id}`);
   if (id === req.user.employee_id) { flash(req, 'err', 'You cannot change your own account status.'); return res.redirect(`/staff/${id}`); }
+  const target = get('SELECT id,status FROM users WHERE employee_id=?', id);
+  if (!target) return res.redirect('/staff');
+  if (status === 'active' && target.status !== 'active') {
+    const full = saas.staffLimitError(req.company);
+    if (full) { flash(req, 'err', full); return res.redirect(`/staff/${id}`); }
+  }
   run('UPDATE users SET status=? WHERE employee_id=?', status, id);
-  run('DELETE FROM sessions WHERE sess LIKE ?', `%"userId":${get('SELECT id FROM users WHERE employee_id=?', id).id},%`); // force sign-out
+  dropSessions(target.id); // force sign-out
   audit(req, 'staff_status', 'employee', id, { status });
   flash(req, 'ok', `Account marked ${status}. History is retained.`);
   res.redirect(`/staff/${id}`);
@@ -183,10 +197,16 @@ router.post('/staff/:id/status', requireRole('admin'), (req, res) => {
 
 router.post('/staff/:id/reset', requireRole('admin'), (req, res) => {
   const id = Number(req.params.id);
+  const target = get('SELECT id FROM users WHERE employee_id=?', id);
+  if (!target) return res.redirect('/staff');
   const pw = tempPassword();
   run('UPDATE users SET password_hash=?,must_change=1 WHERE employee_id=?', bcrypt.hashSync(pw, 10), id);
+  // Sign them out everywhere, unless it is your own account. In support mode the account is not yours.
+  if (req.support || target.id !== req.user.id) dropSessions(target.id);
   audit(req, 'password_reset', 'employee', id, {});
-  flash(req, 'ok', `Temporary password: ${pw}  – give it to the employee; they must change it at next login. It is not shown again.`);
+  const who = get('SELECT name,email FROM employees WHERE id=?', id);
+  const emailed = who && mailer.accountEmail({ to: who.email, name: who.name, loginId: who.email, password: pw, reset: true });
+  flash(req, 'ok', `${emailed ? 'It was also emailed to them. ' : ''}Temporary password: ${pw}  – give it to the employee; they must change it at next login. It is not shown again.`);
   res.redirect(`/staff/${id}`);
 });
 

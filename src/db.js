@@ -1,36 +1,18 @@
 const bcrypt = require('bcryptjs');
 const T = require('./time');
 const { createDriver } = require('./driver');
+const tenant = require('./tenant');
 
+// get / all / run / tx work on the current company's database (or the platform database outside a company).
 const drv = createDriver();
 const { get, all, run, tx } = drv;
 const IS_PG = drv.dialect === 'pg';
-
-// One-time upgrades for local SQLite databases created by older versions of the app.
-if (drv.dialect === 'sqlite') {
-  const row = get("SELECT sql FROM sqlite_master WHERE name='attendance_sessions'");
-  if (row && !/'both'/.test(row.sql)) { // allow session kind 'both'
-    drv.exec('PRAGMA foreign_keys = OFF; BEGIN;');
-    drv.exec(`CREATE TABLE attendance_sessions_new (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL,
-      kind TEXT NOT NULL CHECK (kind IN ('in','out','both')), active INTEGER NOT NULL DEFAULT 1,
-      started_by INTEGER, started_at TEXT, ended_at TEXT);
-      INSERT INTO attendance_sessions_new SELECT id,date,kind,active,started_by,started_at,ended_at FROM attendance_sessions;
-      DROP TABLE attendance_sessions; ALTER TABLE attendance_sessions_new RENAME TO attendance_sessions;
-      COMMIT; PRAGMA foreign_keys = ON;`);
-  }
-  if (!all('PRAGMA table_info(attendance)').some((c) => c.name === 'total_minutes')) { // multiple punches per day
-    drv.exec('ALTER TABLE attendance ADD COLUMN total_minutes INTEGER NOT NULL DEFAULT 0');
-    drv.exec(`INSERT INTO attendance_punches(attendance_id,employee_id,date,in_time,out_time,in_ip,out_ip)
-             SELECT id,employee_id,date,check_in,check_out,in_ip,out_ip FROM attendance
-              WHERE id NOT IN (SELECT attendance_id FROM attendance_punches)`);
-    drv.exec(`UPDATE attendance SET total_minutes = CAST((strftime('%s','2000-01-01 '||check_out) - strftime('%s','2000-01-01 '||check_in))/60 AS INTEGER)
-              WHERE check_in IS NOT NULL AND check_out IS NOT NULL AND check_out > check_in`);
-  }
-}
+const PLATFORM_NAME = process.env.PLATFORM_NAME || 'HR Platform';
 
 const DEFAULT_SETTINGS = {
-  org_name: 'My GSRTC',
+  org_name: PLATFORM_NAME,
+  emp_prefix: 'EMP',
+  email_notifications: '1',
   tagline: 'Staff Management & HRMS Portal',
   office_start: '10:00',
   office_end: '18:00',
@@ -75,13 +57,14 @@ function hasPerm(role, perm) {
   return !!(r && r.allowed);
 }
 
-// ---- employee id generator: GSRTC-0001
+// ---- employee id generator: <company prefix>-0001
 function nextEmpCode() {
   const r = get("SELECT emp_code FROM employees ORDER BY id DESC LIMIT 1");
   let n = 0;
   if (r) { const m = /(\d+)$/.exec(r.emp_code); if (m) n = parseInt(m[1], 10); }
+  const prefix = setting('emp_prefix');
   let code;
-  do { n++; code = `GSRTC-${String(n).padStart(4, '0')}`; } while (get('SELECT 1 FROM employees WHERE emp_code=?', code));
+  do { n++; code = `${prefix}-${String(n).padStart(4, '0')}`; } while (get('SELECT 1 FROM employees WHERE emp_code=?', code));
   return code;
 }
 
@@ -153,47 +136,35 @@ function seedBase() {
   }
 }
 
-// First start: defaults and the Administrator account. A lock keeps several cloud instances starting together from clashing.
-function firstRun() {
-  if (get("SELECT 1 FROM settings WHERE key='seeded_v1'")) return;
-  seedBase();
-  if (!get('SELECT 1 FROM users LIMIT 1')) {
-    const email = process.env.ADMIN_EMAIL || 'admin@mygsrtc.local';
-    const password = process.env.ADMIN_PASSWORD || 'Admin@12345';
-    const id = createEmployeeWithUser({ name: 'System Administrator', email, role: 'admin', password, designation: 'Administrator', department: 'Administration' });
-    run('UPDATE employees SET track_attendance=0 WHERE id=?', id);
-    console.log(`[setup] Created administrator account: ${email}`);
-  }
-  run("INSERT OR IGNORE INTO settings(key,value) VALUES('seeded_v1','1')");
+// ---- a new company's database: default lists and settings (runs inside that company's context)
+function initCompanyData(overrides) {
+  tx(() => {
+    drv.lockTx();
+    seedBase();
+    for (const [k, v] of Object.entries(overrides)) setSetting(k, v);
+  });
 }
 
-// Columns added after the first release. Safe to run on every start; skipped once recorded.
-function ensureColumn(table, column, type) {
-  if (drv.dialect === 'sqlite') {
-    if (!all(`PRAGMA table_info(${table})`).some((c) => c.name === column)) drv.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-  } else drv.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`);
+// ---- platform database: starter plans and the main administrator
+const DEFAULT_PLANS = [['Starter', 25, 999], ['Business', 100, 2999], ['Enterprise', 1000, 7999]];
+function initPlatform() {
+  tenant.platform(() => {
+    if (get('SELECT 1 FROM platform_admins LIMIT 1')) return;
+    if (process.env.VERCEL && !process.env.PLATFORM_ADMIN_PASSWORD) throw new Error('Set PLATFORM_ADMIN_PASSWORD before the first cloud start.');
+    tx(() => {
+      drv.lockTx();
+      if (get('SELECT 1 FROM platform_admins LIMIT 1')) return;
+      for (const p of DEFAULT_PLANS) run('INSERT OR IGNORE INTO plans(name,max_staff,price_month) VALUES(?,?,?)', ...p);
+      const email = process.env.PLATFORM_ADMIN_EMAIL || 'superadmin@hrplatform.local';
+      run('INSERT INTO platform_admins(name,email,password_hash,must_change,created_at) VALUES(?,?,?,1,?)',
+        'Main Administrator', email, bcrypt.hashSync(process.env.PLATFORM_ADMIN_PASSWORD || 'ChangeMe@12345', 10), T.stamp());
+      console.log(`[setup] Created main administrator: ${email}`);
+    });
+  });
 }
-function migrate() {
-  if (!get("SELECT 1 FROM settings WHERE key='schema_v2'")) {
-    for (const c of ['office_lat', 'office_lng', 'office_acc']) ensureColumn('attendance_sessions', c, 'DOUBLE PRECISION');
-    ensureColumn('attendance_sessions', 'office_at', 'TEXT');
-    ensureColumn('attendance_punches', 'in_dist', 'INTEGER');
-    ensureColumn('attendance_punches', 'out_dist', 'INTEGER');
-    run("INSERT OR IGNORE INTO settings(key,value) VALUES('schema_v2','1')");
-  }
-  if (!get("SELECT 1 FROM settings WHERE key='schema_v3'")) { // where each person scanned from
-    for (const c of ['in_lat', 'in_lng', 'out_lat', 'out_lng']) ensureColumn('attendance_punches', c, 'DOUBLE PRECISION');
-    run("INSERT OR IGNORE INTO settings(key,value) VALUES('schema_v3','1')");
-  }
-}
-
-// Fast path: nothing to do once seeded. Otherwise do it in one transaction holding a lock, so cold starts
-// that happen at the same moment cannot clash.
-if (!get("SELECT 1 FROM settings WHERE key='seeded_v1'") || !get("SELECT 1 FROM settings WHERE key='schema_v3'")) {
-  tx(() => { drv.lockTx(); firstRun(); migrate(); });
-}
+initPlatform();
 
 module.exports = {
-  drv, get, all, run, tx, IS_PG, setting, setSetting, allSettings, hasPerm,
-  nextEmpCode, ensureBalances, createEmployeeWithUser,
+  drv, get, all, run, tx, IS_PG, PLATFORM_NAME, DEFAULT_SETTINGS, setting, setSetting, allSettings, hasPerm,
+  nextEmpCode, ensureBalances, createEmployeeWithUser, initCompanyData,
 };

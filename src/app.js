@@ -4,7 +4,10 @@ const express = require('express');
 const session = require('express-session');
 const helmet = require('helmet');
 const T = require('./time');
-const { allSettings } = require('./db');
+const { allSettings, DEFAULT_SETTINGS, PLATFORM_NAME } = require('./db');
+const tenant = require('./tenant');
+const saas = require('./saas');
+const secret = require('./secret');
 const auth = require('./auth');
 const notify = require('./notify');
 
@@ -37,23 +40,31 @@ app.use('/static', express.static(path.join(__dirname, '..', 'public'), { maxAge
 
 app.get('/favicon.ico', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'img', 'favicon.ico'), { maxAge: '1d' }));
 app.use(session({
-  name: 'gsrtc.sid',
-  secret: process.env.SESSION_SECRET || 'dev-only-secret-change-me',
+  name: 'hr.sid',
+  secret: secret(),
   resave: false,
   saveUninitialized: false,
   store: new auth.DbStore(),
   cookie: { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600 * 1000, secure: BEHIND_PROXY && process.env.COOKIE_SECURE !== '0' },
 }));
+// Everything after this point reads and writes the database of the company in the session.
+app.use((req, res, next) => {
+  req.company = req.session.companyId ? saas.companyById(req.session.companyId) : null;
+  tenant.runAs(req.company, () => next());
+});
 app.use(auth.loadUser);
 
 app.use((req, res, next) => {
-  const s = allSettings();
-  res.locals.org = s;
+  res.locals.org = req.company ? allSettings() : DEFAULT_SETTINGS;
+  res.locals.company = req.company;
+  res.locals.signupOpen = process.env.ALLOW_SIGNUP !== '0';
+  res.locals.platformName = PLATFORM_NAME;
   res.locals.T = T;
   res.locals.path = req.path;
   res.locals.flash = req.session.flash || null;
   delete req.session.flash;
   res.locals.unread = req.user ? notify.unreadCount(req.user.id) : 0;
+  res.locals.subscription = req.company ? { state: saas.state(req.company), ends: saas.endsOn(req.company) } : null;
   res.locals.title = '';
   res.locals.punchText = (ps) => (ps || []).map((p) => `${p.in_time ? T.fmtTime(p.in_time) : '?'}–${p.out_time ? T.fmtTime(p.out_time) : 'in office'}`).join(', ');
   // Colour class for a status label
@@ -74,8 +85,22 @@ app.get('/healthz', (req, res) => {
   catch { res.status(503).json({ ok: false }); }
 });
 
+app.use('/platform', require('./routes/platform'));
+app.use(require('./routes/register'));
 app.use(require('./routes/auth'));
+// Public homepage. Signed-in users fall through to their dashboard.
+app.get('/', (req, res, next) => (req.user ? next() : res.render('home', {
+  title: 'Home', days: saas.TRIAL_DAYS, plans: saas.plans().filter((p) => p.active), salesEmail: process.env.SALES_EMAIL || '',
+})));
 app.use(auth.requireLogin);
+
+// Suspended or unpaid companies can sign in and see why, but not use the portal. The main administrator always can.
+app.use((req, res, next) => {
+  if (req.support || saas.usable(req.company) || req.path === '/billing') return next();
+  const why = saas.state(req.company) === 'suspended' ? 'This company account is suspended.' : 'The trial or subscription for this company has ended.';
+  res.status(402).render('blocked', { title: 'Subscription needed', why });
+});
+app.use(require('./routes/billing'));
 app.use(require('./routes/dashboard'));
 app.use(require('./routes/staff'));
 app.use(require('./routes/attendance'));

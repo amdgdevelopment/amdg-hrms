@@ -1,7 +1,19 @@
 <%- include('partials/head') %>
-<div class="<%= user ? 'card' : 'auth-card' %>" style="max-width:520px;margin:<%= user ? '0' : 'auto' %>">
+<% if (user) { %>
+<div class="card narrow">
   <h2><%= title %></h2>
   <p><%= message %></p>
-  <a class="btn alt" href="<%= user ? '/' : '/login' %>">Go to <%= user ? 'dashboard' : 'sign in' %></a>
+  <a class="btn alt" href="/">Go to dashboard</a>
 </div>
+<% } else { %>
+<div class="auth">
+  <%- include('partials/auth-side') %>
+  <div class="auth-card">
+    <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
+    <h1><%= title %></h1>
+    <p class="sub"><%= message %></p>
+    <a class="btn alt block" href="/login">Go to sign in</a>
+  </div>
+</div>
+<% } %>
 <%- include('partials/foot') %>

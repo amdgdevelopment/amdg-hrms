@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const { get, all, hasPerm } = require('../db');
-const { lists } = require('../util');
+const { lists, intParam } = require('../util');
 const att = require('../attendanceStatus');
 const kit = require('../reportKit');
 const T = require('../time');
@@ -21,7 +21,7 @@ const hrs = (h) => (h === null ? '' : h.toFixed(1));
 const BUILDERS = {
   register(q, user) {
     const ym = T.isMonth(q.month) ? q.month : T.thisMonth();
-    const dept = Number(q.dept) || 0;
+    const dept = intParam(q.dept);
     const emps = employeesFor(user, dept);
     const dates = T.monthDates(ym);
     const mx = att.matrix(emps.map((e) => e.id), dates);
@@ -40,7 +40,7 @@ const BUILDERS = {
 
   daily(q, user) {
     const date = T.isDate(q.date) ? q.date : T.today();
-    const dept = Number(q.dept) || 0;
+    const dept = intParam(q.dept);
     const emps = employeesFor(user, dept);
     const mx = att.matrix(emps.map((e) => e.id), [date]);
     const rows = emps.map((e) => {
@@ -57,7 +57,7 @@ const BUILDERS = {
   exceptions(q, user) {
     const ym = T.isMonth(q.month) ? q.month : T.thisMonth();
     const type = ['late', 'early', 'missing'].includes(q.type) ? q.type : 'late';
-    const dept = Number(q.dept) || 0;
+    const dept = intParam(q.dept);
     const ids = employeesFor(user, dept).map((e) => e.id);
     const ph = ids.map(() => '?').join(',') || 'NULL';
     const cond = { late: 'a.late=1', early: 'a.early=1', missing: '((a.check_in IS NULL OR a.check_out IS NULL) AND a.date<?)' }[type];
@@ -75,7 +75,7 @@ const BUILDERS = {
 
   yearly(q, user) {
     const year = /^\d{4}$/.test(q.year || '') ? Number(q.year) : T.thisYear();
-    const dept = Number(q.dept) || 0;
+    const dept = intParam(q.dept);
     const emps = employeesFor(user, dept);
     const dates = T.range(`${year}-01-01`, `${year}-12-31`).filter((d) => d <= T.today());
     const mx = att.matrix(emps.map((e) => e.id), dates);
@@ -98,7 +98,7 @@ const BUILDERS = {
 
   leavebalance(q, user) {
     const year = /^\d{4}$/.test(q.year || '') ? Number(q.year) : T.thisYear();
-    const dept = Number(q.dept) || 0;
+    const dept = intParam(q.dept);
     const emps = employeesFor(user, dept);
     const { ensureBalances } = require('../db');
     emps.forEach((e) => ensureBalances(e.id, year));
@@ -117,7 +117,7 @@ const BUILDERS = {
 
   leaveregister(q, user) {
     const year = /^\d{4}$/.test(q.year || '') ? Number(q.year) : T.thisYear();
-    const dept = Number(q.dept) || 0;
+    const dept = intParam(q.dept);
     const ids = employeesFor(user, dept).map((e) => e.id);
     const ph = ids.map(() => '?').join(',') || 'NULL';
     const rows = all(

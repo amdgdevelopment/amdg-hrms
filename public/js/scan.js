@@ -1,5 +1,5 @@
 // QR reading in the browser (live camera on HTTPS, photo fallback anywhere).
-// The decoded link is only used to extract the token; we always open /a/<token> on THIS server,
+// The decoded link is only used to extract the token; we always open /a/<company>.<token> on THIS server,
 // and the server still validates token, expiry, session and duplicates.
 (function () {
   var card = document.getElementById('scanCard');
@@ -19,7 +19,7 @@
 
   function fail(t) { busy.hidden = true; msg.textContent = t; msg.hidden = false; }
   function go(data) {
-    var m = /\/a\/([A-Za-z0-9_-]{20,})/.exec(data || '');
+    var m = /\/a\/([a-z0-9-]{3,30}\.[A-Za-z0-9_-]{20,})/.exec(data || '');
     if (!m) return false;
     done = true; stop();
     busy.hidden = false; busy.textContent = 'Code found – marking attendance…';

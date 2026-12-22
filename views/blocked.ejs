@@ -1,0 +1,8 @@
+<%- include('partials/head') %>
+<div class="card narrow">
+  <h2><%= title %></h2>
+  <p><%= why %></p>
+  <% if (user.role === 'admin') { %><p>Your data is kept. Renew the subscription to restore access for your staff.</p><a class="btn" href="/billing">Subscription details</a>
+  <% } else { %><p>Please contact your company's administrator.</p><% } %>
+</div>
+<%- include('partials/foot') %>

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#17324D">
+<meta name="application-name" content="<%= platformName %>">
 <title><%= title ? title + ' · ' : '' %><%= org.org_name %></title>
 <link rel="stylesheet" href="/static/css/app.css">
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
@@ -13,6 +14,7 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 </head>
 <body class="<%= user ? 'app' : 'guest' %>" data-csrf="<%= csrf %>">
+<a class="skip" href="#content">Skip to content</a>
 <% if (user) {
   const role = user.role;
   const nav = [];
@@ -36,15 +38,15 @@
   nav.push(['/calendar', 'Calendar', 'cal']);
   nav.push(['/announcements', 'Announcements', 'mega']);
   nav.push(['/reports', 'Reports', 'chart']);
-  if (role === 'admin') { nav.push(['/settings', 'Settings', 'gear']); nav.push(['/audit', 'Audit log', 'shield']); }
+  if (role === 'admin') { nav.push(['/settings', 'Settings', 'gear']); nav.push(['/audit', 'Audit log', 'shield']); nav.push(['/billing', 'Subscription', 'card']); }
   const active = (p) => p === '/' ? path === '/' : (path === p || path.startsWith(p + '/')) && !nav.some(([q]) => q.length > p.length && (path === q || path.startsWith(q + '/')));
 %>
 <div class="shell">
   <aside class="side" id="side">
     <a class="brand" href="/"><img class="logo-img" src="/static/img/logo-emblem.png" alt="" width="40" height="40"><span><b><%= org.org_name %></b><small><%= org.tagline %></small></span></a>
-    <nav>
+    <nav aria-label="Main">
       <% nav.forEach(([href, label]) => { %>
-        <a href="<%= href %>" class="<%= active(href) ? 'on' : '' %>"><%= label %></a>
+        <a href="<%= href %>" class="<%= active(href) ? 'on' : '' %>"<%- active(href) ? ' aria-current="page"' : '' %>><%= label %></a>
       <% }) %>
     </nav>
     <div class="side-foot">
@@ -53,19 +55,22 @@
         <span><b><%= user.name %></b><small><%= roleLabel[user.role] %><%= user.designation ? ' · ' + user.designation : '' %></small></span>
       </div>
       <a href="/profile">My profile</a>
-      <a href="/account/password">Change password</a>
+      <% if (!support) { %><a href="/account/password">Change password</a><% } %>
       <form method="post" action="/logout"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="linklike" type="submit">Sign out</button></form>
     </div>
   </aside>
   <button class="side-tab" id="sideTab" type="button" aria-label="Hide menu" aria-expanded="true" title="Hide menu"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
   <div class="main">
     <header class="top">
-      <button class="menu-btn" id="menuBtn" aria-label="Menu" type="button">☰</button>
+      <button class="menu-btn" id="menuBtn" aria-label="Menu" aria-controls="side" aria-expanded="false" type="button">☰</button>
       <h1><%= title %></h1>
-      <a class="bell" href="/notifications" title="Notifications">🔔<% if (unread) { %><span class="dot"><%= unread > 99 ? '99+' : unread %></span><% } %></a>
+      <a class="bell" href="/notifications" title="Notifications" aria-label="Notifications<%= unread ? ', ' + unread + ' unread' : '' %>">🔔<% if (unread) { %><span class="dot"><%= unread > 99 ? '99+' : unread %></span><% } %></a>
     </header>
-    <main class="content">
+    <main class="content" id="content" tabindex="-1">
+      <% if (support) { %><div class="notice row between"><span>Main administrator is managing <b><%= company.name %></b> (<%= company.slug %>).</span>
+        <form method="post" action="/platform/exit"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn sm" type="submit">Exit company</button></form></div><% } %>
+      <% if (user.role === 'admin' && subscription && subscription.state !== 'active') { %><div class="notice"><%= subscription.state === 'trial' ? 'Free trial' : 'Subscription ' + subscription.state %><%= subscription.ends ? (subscription.state === 'trial' ? ' until ' : ' · ended ') + T.fmtDate(subscription.ends) : '' %>. <a href="/billing">Subscription details</a></div><% } %>
       <% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>
 <% } else { %>
-<main class="guest-wrap">
+<main class="guest-wrap" id="content" tabindex="-1">
 <% } %>

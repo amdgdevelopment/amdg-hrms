@@ -2,11 +2,12 @@
 const path = require('path');
 const { Worker, MessageChannel, receiveMessageOnPort } = require('worker_threads');
 const { toPg, addReturning } = require('./translate');
+const tenant = require('../tenant');
 
 // Static references so Vercel's file tracing bundles the driver packages with the worker.
 if (process.env.DATABASE_URL || process.env.POSTGRES_URL) { try { require.resolve('pg'); } catch { /* optional */ } }
 
-function create({ url, dir }) {
+function create({ url, dir }, schemaFor) {
   const worker = new Worker(path.join(__dirname, 'pgworker.js'), { workerData: { url, dir } });
   worker.unref();
   worker.on('error', (e) => console.error('[db worker]', e));
@@ -28,23 +29,40 @@ function create({ url, dir }) {
   }
 
   let depth = 0;
+  const ready = new Set();
+  const send = (msg) => call({ ...msg, schema: tenant.key() });
+  // Creates the company's schema and tables the first time this process touches it.
+  function ensure() {
+    const key = tenant.key();
+    if (ready.has(key)) return;
+    const own = depth === 0; // a lock keeps several cloud instances starting together from clashing
+    if (own) { send({ op: 'exec', sql: 'BEGIN' }); send({ op: 'exec', sql: 'SELECT pg_advisory_xact_lock(7731)' }); }
+    try {
+      send({ op: 'exec', sql: `CREATE SCHEMA IF NOT EXISTS "${key}"` });
+      send({ op: 'exec', sql: schemaFor(key) });
+      if (own) send({ op: 'exec', sql: 'COMMIT' });
+    } catch (e) { if (own) { try { send({ op: 'exec', sql: 'ROLLBACK' }); } catch { /* connection gone */ } } throw e; }
+    ready.add(key);
+  }
+  const query = (sql, params) => { ensure(); return send({ op: 'query', sql, params }); };
   const drv = {
     dialect: 'pg',
-    exec: (sql) => { call({ op: 'exec', sql }); },
-    get: (sql, ...p) => call({ op: 'query', sql: toPg(sql), params: p }).rows[0],
-    all: (sql, ...p) => call({ op: 'query', sql: toPg(sql), params: p }).rows,
+    exec: (sql) => { ensure(); send({ op: 'exec', sql }); },
+    get: (sql, ...p) => query(toPg(sql), p).rows[0],
+    all: (sql, ...p) => query(toPg(sql), p).rows,
     run: (sql, ...p) => {
-      const r = call({ op: 'query', sql: addReturning(toPg(sql)), params: p });
+      const r = query(addReturning(toPg(sql)), p);
       return { changes: r.rowCount, lastInsertRowid: r.rows[0] ? r.rows[0].id : undefined };
     },
     tx(fn) {
       if (depth > 0) return fn(); // nested: join the outer transaction
-      drv.exec('BEGIN'); depth = 1;
-      try { const r = fn(); drv.exec('COMMIT'); return r; }
-      catch (e) { try { drv.exec('ROLLBACK'); } catch { /* connection already gone */ } throw e; }
+      ensure();
+      send({ op: 'exec', sql: 'BEGIN' }); depth = 1;
+      try { const r = fn(); send({ op: 'exec', sql: 'COMMIT' }); return r; }
+      catch (e) { try { send({ op: 'exec', sql: 'ROLLBACK' }); } catch { /* connection already gone */ } throw e; }
       finally { depth = 0; }
     },
-    // Transaction-level advisory lock: safe behind Neon's pooler, released automatically at COMMIT / ROLLBACK.
+    // Transaction-level advisory lock, released automatically at COMMIT / ROLLBACK.
     lockTx: () => drv.exec('SELECT pg_advisory_xact_lock(7731)'),
   };
   return drv;

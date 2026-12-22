@@ -1,27 +1,23 @@
 <%- include('partials/head') %>
-<button type="button" class="qr-fab" id="loginQrBtn" aria-expanded="false" aria-controls="loginQr">
-  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v0M14 20h3M20 17v4"/></svg>
-  <span>Attendance QR</span>
-</button>
-<section class="login-qr" id="loginQr" hidden>
-  <button type="button" class="qr-close" id="loginQrClose" aria-label="Close">&times;</button>
-  <h2>Mark attendance</h2>
-  <img id="loginQrImg" alt="Attendance QR code" width="200" height="200" hidden>
-  <p class="mute" id="loginQrNote">Loading…</p>
-</section>
-<div class="auth-card">
-  <img class="auth-logo" src="/static/img/logo.png" alt="<%= org.org_name %> logo" width="120" height="120">
-  <h1><%= org.org_name %></h1>
-  <p class="sub"><%= org.tagline %></p>
-  <% if (error) { %><div class="alert err"><%= error %></div><% } %>
-  <form method="post" action="/login" autocomplete="on">
-    <input type="hidden" name="_csrf" value="<%= csrf %>">
-    <div class="field"><label for="identifier">Email, mobile or Employee ID</label>
-      <input id="identifier" name="identifier" value="<%= ident %>" required autofocus autocomplete="username"></div>
-    <div class="field"><label for="password">Password</label>
-      <input id="password" name="password" type="password" required autocomplete="current-password"></div>
-    <button class="btn block" type="submit">Sign in</button>
-  </form>
-  <p class="center mute" style="margin-top:1rem"><a href="/forgot">Forgot password?</a></p>
+<div class="auth">
+  <%- include('partials/auth-side') %>
+  <div class="auth-card">
+    <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
+    <h1><%= found ? found.name : platformName %></h1>
+    <p class="sub"><%= org.tagline %></p>
+    <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
+    <form method="post" action="/login" autocomplete="on">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <div class="field"><label for="company">Company code</label>
+        <input id="company" name="company" value="<%= code %>" required autocapitalize="none" spellcheck="false" <%= code ? '' : 'autofocus' %>></div>
+      <div class="field"><label for="identifier">Email, mobile or Employee ID</label>
+        <input id="identifier" name="identifier" value="<%= ident %>" required <%= code ? 'autofocus' : '' %> autocomplete="username"></div>
+      <div class="field"><label for="password">Password</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password"></div>
+      <button class="btn block" type="submit">Sign in</button>
+    </form>
+    <p class="center mute auth-link"><a href="/forgot">Forgot password?</a></p>
+    <% if (signupOpen) { %><div class="auth-alt"><p class="center mute">New company?</p><a class="btn alt block" href="/register">Register and start a free trial</a></div><% } %>
+  </div>
 </div>
-<%- include('partials/foot', { scripts: ['login-qr.js'] }) %>
+<%- include('partials/foot') %>

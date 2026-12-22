@@ -4,7 +4,7 @@ const { get, all, run, tx, setting } = require('../db');
 const { requireRole } = require('../auth');
 const { audit } = require('../audit');
 const { notify, notifyRole } = require('../notify');
-const { lists, flash } = require('../util');
+const { lists, flash, intParam } = require('../util');
 const qr = require('../qr');
 const att = require('../attendanceStatus');
 const sheets = require('../sheets');
@@ -46,8 +46,10 @@ function precheck(req, res) {
 }
 
 router.get('/a/:token', (req, res) => {
+  const [slug, token] = req.params.token.split('.');
+  if (slug !== req.company.slug) return showResult(res, false, 'Different company', 'This QR code belongs to another company. Sign out and sign in with that company code.');
   if (!precheck(req, res)) return;
-  const v = qr.validate(req.params.token);
+  const v = qr.validate(token);
   if (v.error) { audit(req, 'attendance_rejected', 'attendance', null, { reason: 'token' }); return showResult(res, false, 'Could not mark attendance', v.error); }
   if (!qr.locationRequired()) return record(req, res, v.session, null);
 
@@ -130,7 +132,7 @@ router.get('/attendance/qr.json', requireRole('admin'), async (req, res) => {
   const s = qr.activeSession();
   if (!s) return res.json({ active: false });
   const t = qr.currentToken(s);
-  const url = `${qr.baseUrl(req)}/a/${t.token}`;
+  const url = qr.scanUrl(req, t.token);
   const image = await QRCode.toDataURL(url, { width: 560, margin: 1, errorCorrectionLevel: 'M' });
   const count = get(`SELECT COUNT(*) c FROM attendance WHERE date=? AND ${s.kind === 'out' ? 'check_out' : 'check_in'} IS NOT NULL`, s.date).c;
   res.set('Cache-Control', 'no-store').json({ active: true, kind: s.kind, image, nextIn: t.nextIn, count, host: qr.baseUrl(req), locationOn: qr.locationRequired(), officeSet: !!qr.fixedOffice() || (s.office_lat !== null && s.office_lat !== undefined), officeAcc: s.office_acc === null || s.office_acc === undefined ? null : Math.round(s.office_acc) });
@@ -140,7 +142,7 @@ router.get('/attendance/qr.json', requireRole('admin'), async (req, res) => {
 router.get('/attendance', (req, res) => {
   if (req.user.role === 'staff') return res.redirect('/attendance/my');
   const date = T.isDate(req.query.date) ? req.query.date : T.today();
-  const dept = Number(req.query.dept) || 0;
+  const dept = intParam(req.query.dept);
   const q = String(req.query.q || '').trim();
   const where = ['u.status=\'active\'', 'e.track_attendance=1'], p = [];
   if (dept) { where.push('e.department_id=?'); p.push(dept); }
@@ -239,7 +241,7 @@ function applyManual(req, { employee_id, date, check_in, check_out, status, reas
 
 router.get('/attendance/manual', requireRole('admin'), (req, res) => {
   const emps = all('SELECT e.id,e.name,e.emp_code FROM employees e JOIN users u ON u.employee_id=e.id WHERE e.track_attendance=1 AND u.status=\'active\' ORDER BY e.name');
-  const f = { employee_id: req.query.emp || '', date: T.isDate(req.query.date) ? req.query.date : T.today() };
+  const f = { employee_id: intParam(req.query.emp) || '', date: T.isDate(req.query.date) ? req.query.date : T.today() };
   const existing = f.employee_id ? get('SELECT * FROM attendance WHERE employee_id=? AND date=?', f.employee_id, f.date) : null;
   res.render('attendance/manual', { title: 'Manual attendance entry', emps, STATUSES, f, error: null, existing, list: existing ? punches.intervals(existing.id) : [] });
 });

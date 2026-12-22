@@ -1,0 +1,6 @@
+<%- include('_head') %>
+<div class="card flat"><div class="tbl-wrap"><table><tr><th>When</th><th>Action</th><th>Details</th></tr>
+  <% rows.forEach((r) => { %><tr><td><%= T.fmtStamp(r.created_at) %></td><td><%= r.action %></td><td><small><%= r.details %></small></td></tr><% }) %>
+  <% if (!rows.length) { %><tr><td colspan="3" class="empty">Nothing yet.</td></tr><% } %>
+</table></div></div>
+<%- include('_foot') %>

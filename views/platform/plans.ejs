@@ -1,0 +1,24 @@
+<%- include('_head') %>
+<div class="card">
+  <h2>Subscription plans</h2>
+  <p class="mute">The staff limit counts active accounts, administrators included.</p>
+  <% plans.forEach((p) => { %>
+  <form class="filters" method="post" action="/platform/plans/<%= p.id %>">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <div class="grow"><label for="name-<%= p.id %>">Name</label><input id="name-<%= p.id %>" name="name" value="<%= p.name %>" required></div>
+    <div><label for="max-<%= p.id %>">Staff limit</label><input id="max-<%= p.id %>" type="number" name="max_staff" min="1" value="<%= p.max_staff %>" required></div>
+    <div><label for="price-<%= p.id %>">₹ per month</label><input id="price-<%= p.id %>" type="number" name="price_month" min="0" step="0.01" value="<%= p.price_month %>" required></div>
+    <label class="inline-check"><input type="checkbox" name="active" <%= p.active ? 'checked' : '' %>> Offered</label>
+    <button class="btn alt" type="submit">Save</button>
+  </form>
+  <% }) %>
+  <h3 class="mt">Add a plan</h3>
+  <form class="filters" method="post" action="/platform/plans">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <div class="grow"><label for="new-name">Name</label><input id="new-name" name="name" required></div>
+    <div><label for="new-max">Staff limit</label><input id="new-max" type="number" name="max_staff" min="1" required></div>
+    <div><label for="new-price">₹ per month</label><input id="new-price" type="number" name="price_month" min="0" step="0.01" required></div>
+    <button class="btn" type="submit">Add</button>
+  </form>
+</div>
+<%- include('_foot') %>

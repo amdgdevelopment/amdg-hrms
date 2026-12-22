@@ -10,7 +10,7 @@
 <div class="card flat"><div class="tbl-wrap"><table>
   <tr><th>ID</th><th>Name</th><th>Designation</th><th>Department</th><th>Role</th><th>Contact</th><th>Status</th></tr>
   <% rows.forEach((e) => { %>
-    <tr><td><%= e.emp_code %></td><td><a href="/staff/<%= e.id %>"><b><%= e.name %></b></a></td><td><%= e.designation || '' %></td><td><%= e.department || '' %></td>
+    <tr><td><%= e.emp_code %></td><td><div class="row" style="flex-wrap:nowrap"><% if (e.photo) { %><img class="avatar" src="/files/<%= e.photo %>" alt="" loading="lazy"><% } else { %><span class="avatar ph"><%= e.name.trim()[0].toUpperCase() %></span><% } %><a href="/staff/<%= e.id %>"><b><%= e.name %></b></a></div></td><td><%= e.designation || '' %></td><td><%= e.department || '' %></td>
       <td><%= roleLabel[e.role] %></td><td><%= e.mobile || '' %><br><small><%= e.email || '' %></small></td><td><span class="badge <%= badge(e.status) %>"><%= e.status %></span></td></tr>
   <% }) %>
   <% if (!rows.length) { %><tr><td colspan="7" class="empty">No staff match.</td></tr><% } %>
