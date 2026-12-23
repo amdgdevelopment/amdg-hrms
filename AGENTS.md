@@ -1,6 +1,6 @@
 # Agents
 
-Seven agents for this HR platform. Each one is defined in `.claude/agents/`.
+Eight working agents, plus a super agent, for this HR platform. Each one is defined in `.claude/agents/`.
 
 | # | Agent | Job | Edits code |
 |---|---|---|---|
@@ -11,10 +11,11 @@ Seven agents for this HR platform. Each one is defined in `.claude/agents/`.
 | 5 | `frontend-developer` | Pages and styles, using the `web-design-toolkit` skill | Yes |
 | 6 | `tester` | Runs tests and reports failures | No |
 | 7 | `bug-fixer` | Fixes the reported bugs | Yes |
+| 8 | `secret-scanner` | Checks code and git history for hard-coded keys and passwords | No |
 
 ## Super agent
 
-`super-agent` manages the seven and runs the loop: plan, build, test, fix, review, publish. It does not edit code, stops after three fix rounds, and publishes only when you ask.
+`super-agent` manages the eight and runs the loop: plan, build, test, fix, review, secret scan, publish. It does not edit code, stops after three fix rounds, and publishes only when you ask.
 
 To have it run the whole session, start Claude Code in this folder from a terminal:
 
@@ -32,7 +33,8 @@ The numbers name the agents. They run in this order:
 2. `backend-developer`, then `frontend-developer`.
 3. `tester`. If anything fails, `bug-fixer` fixes it and `tester` runs again. After three rounds, stop and ask.
 4. `change-reviewer`: you read the report.
-5. `git-publisher`: only when you ask to commit or push.
+5. `secret-scanner`: must find no real secrets.
+6. `git-publisher`: only when you ask to commit or push.
 
 ## Rules for all agents
 
