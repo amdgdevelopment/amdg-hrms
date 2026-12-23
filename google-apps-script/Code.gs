@@ -1,5 +1,5 @@
 /**
- * HR Platform – attendance receiver for Google Sheets.
+ * AMDG HR – attendance receiver for Google Sheets.
  *
  * SETUP (once):
  *  1. Either open your Google Sheet -> Extensions -> Apps Script (then leave SHEET_ID empty),
@@ -36,7 +36,7 @@ function doPost(e) {
   }
 }
 
-function doGet() { return out({ ok: true, message: 'HR Platform attendance receiver is running' }); }
+function doGet() { return out({ ok: true, message: 'AMDG HR attendance receiver is running' }); }
 
 function out(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
