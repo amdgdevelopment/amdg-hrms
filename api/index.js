@@ -1,2 +1,2 @@
-// Vercel serverless entry: the whole Express app handles every request.
-module.exports = require('../src/app');
+// Vercel only finds functions in committed files, so this one line loads the compiled entry (src/vercel.ts).
+module.exports = require('../dist/src/vercel');

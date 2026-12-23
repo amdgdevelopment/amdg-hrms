@@ -1,8 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build",
   "functions": {
     "api/index.js": {
-      "includeFiles": "{views,public,src}/**",
+      "includeFiles": "{views,public,dist}/**",
       "maxDuration": 30
     }
   },

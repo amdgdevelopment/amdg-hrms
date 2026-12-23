@@ -4,3 +4,6 @@ uploads/
 .env
 .vercel/
 vercel.env
+dist/
+# compiled from client/ by npm run build (public/js/vendor is not)
+public/js/*.js

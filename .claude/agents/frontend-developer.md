@@ -10,7 +10,7 @@ Build the frontend steps of the plan.
 First call the Skill tool with `web-design-toolkit:web-design-toolkit` and apply what fits this app. If the skill is not available, say so.
 
 The app's limits come first:
-- EJS views in `views/`, one stylesheet `public/css/app.css`, scripts in `public/js/`. No framework or build step.
+- EJS views in `views/`, one stylesheet `public/css/app.css`, browser scripts in TypeScript in `client/` (classic scripts, no imports; `npm run build` compiles them to `public/js/`, so never edit the files there). No framework or bundler.
 - Content Security Policy: no inline scripts and no CDN files. Bundle any library under `public/vendor/`.
 - Keep the AMDG logo and existing colours. Staff photos are 3:4.
 - Every form keeps its `_csrf` field. Escape output with `<%= %>`.

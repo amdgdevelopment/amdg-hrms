@@ -1,4 +1,4 @@
-# HR Platform
+# AMDG HR
 
 One portal for many companies: staff records with 3:4 photos, QR attendance with a location check, leave with
 approvals, calendar, announcements, ID cards, Excel/PDF reports, an audit log, subscriptions and email notifications.
@@ -8,16 +8,16 @@ approvals, calendar, announcements, ID cards, Excel/PDF reports, an audit log, s
 ```
 npm install
 copy .env.example .env      # then edit .env
-npm start
+npm start                    # compiles the TypeScript, then starts the server
 ```
 
-Requires Node 22.13+. The console prints a `localhost` address for this PC and a **LAN address**
+Requires Node 26. The console prints a `localhost` address for this PC and a **LAN address**
 (e.g. `http://192.168.1.20:3000`) for phones on the same Wi-Fi.
 
 Set these in `.env` **before the first start**: `PLATFORM_ADMIN_EMAIL` and `PLATFORM_ADMIN_PASSWORD`
 (the main administrator is created only once).
 
-`npm run seed:demo` adds a test company (code `demo`, `admin@mygsrtc.local` / `Demo@12345`, plus sample staff).
+`npm run seed:demo` adds a test company (code `demo`, `admin@amdghr.local` / `Demo@12345`, plus sample staff).
 Do **not** use it on a real deployment.
 
 The address itself (`/`) shows a public homepage that explains the portal and lists the active plans.
@@ -122,7 +122,8 @@ Keep the URL and secret private.
 
 The same code runs on Vercel with a hosted Postgres instead of the local files:
 
-1. Push the repo to GitHub and import it in Vercel (framework: *Other*, no build command).
+1. Push the repo to GitHub and import it in Vercel (framework: *Other*; `vercel.json` sets the build
+   command, `npm run build`).
 2. **Storage → Create → Neon (Postgres)** and connect it to the project. This adds `DATABASE_URL`.
 3. Add the variables from `.env.example`: `SESSION_SECRET`, `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD`,
    `SMTP_USER`, `SMTP_PASS`, `APP_URL`, `TZ_NAME`.
@@ -161,7 +162,17 @@ Leave workflow is switchable in *Settings*: Assistant Director → Director (def
 - More than one office location per company.
 - Moving data from an older single-company install.
 
+## Code
+
+Everything is TypeScript. `src/`, `scripts/` and `server.ts` compile to `dist/`; the browser scripts in `client/`
+compile to `public/js/`. Both outputs are generated, so edit the `.ts` files. `api/index.js` stays JavaScript because
+Vercel looks for functions before the build runs.
+
+- `npm run build` compiles everything.
+- `npm run typecheck` checks the types without writing files.
+
 ## Tests
 
-`npm test` runs both suites against an in-memory Postgres. To test on SQLite, set `DB_DRIVER=sqlite` and run
-`node scripts/smoke.js` and `node scripts/tenancy.js` one at a time, each with its own empty `DATA_DIR`.
+`npm test` builds, then runs both suites against an in-memory Postgres. To test on SQLite, set `DB_DRIVER=sqlite`,
+run `npm run build`, then `node dist/scripts/smoke.js` and `node dist/scripts/tenancy.js` one at a time, each with its
+own empty `DATA_DIR`.
