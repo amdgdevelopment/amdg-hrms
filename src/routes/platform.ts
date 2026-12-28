@@ -2,12 +2,13 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { get, all, run, createEmployeeWithUser } from '../db';
+import { drv, get, all, run, createEmployeeWithUser } from '../db';
 import * as A from '../auth';
 import { audit } from '../audit';
 import { flash } from '../util';
 import * as saas from '../saas';
 import * as mailer from '../mailer';
+import * as dbCopy from '../dbCopy';
 import * as tenant from '../tenant';
 import T from '../time';
 import type { Request, Response } from 'express';
@@ -257,6 +258,55 @@ router.post('/email/retry', (req, res) => {
   flash(req, 'ok', 'Sending waiting messages.');
   res.redirect('/platform/email');
 });
+// ---- move the whole platform to another database
+// The connection string is used for the one request (or copy) only: never stored, logged or sent back to the page.
+const databasePage = (res: Response, extra: { test?: dbCopy.Inspection; error?: string } = {}, code = 200) => {
+  res.set('Cache-Control', 'no-store').status(code).render('platform/database', {
+    title: 'Database', current: drv.dialect === 'pg' ? 'Postgres' : 'SQLite', job: dbCopy.status(),
+    envSecret: !!process.env.SESSION_SECRET, test: null, error: null, ...extra,
+  });
+};
+const BAD_URL = 'Paste a Postgres connection string such as postgresql://user:password@host/database.';
+
+router.get('/database', (req, res) => databasePage(res));
+router.post('/database/test', async (req, res) => {
+  const config = dbCopy.parseTarget((req.body as Form).url);
+  if (!config) return databasePage(res, { error: BAD_URL }, 422);
+  try {
+    const test = await dbCopy.inspect(config);
+    audit(req, 'database_test', 'database', null, { hasData: test.hasData });
+    databasePage(res, { test });
+  } catch (e) {
+    const reason = dbCopy.safeError(e);
+    audit(req, 'database_test', 'database', null, { error: reason });
+    databasePage(res, { error: reason }, 422);
+  }
+});
+
+router.post('/database/copy', async (req, res) => {
+  const b = req.body as Form;
+  const me = req.platformAdmin!;
+  const throttle = `dbcopy:${me.email}`;
+  if (A.tooManyAttempts(req, throttle)) return databasePage(res, { error: 'Too many failed attempts. Please wait 15 minutes.' }, 429);
+  if (!bcrypt.compareSync(String(b.password || ''), me.password_hash)) {
+    A.recordFailure(req, throttle);
+    audit(req, 'database_copy_denied', 'database', null, { reason: 'wrong password' });
+    return databasePage(res, { error: 'Your password is incorrect.' }, 422);
+  }
+  A.clearFailures(req, throttle);
+  const config = dbCopy.parseTarget(b.url);
+  if (!config) return databasePage(res, { error: BAD_URL }, 422);
+  if (dbCopy.running()) return databasePage(res, { error: 'A copy is already running.' }, 409);
+  audit(req, 'database_copy_start', 'database', null, {}); // written first, so it is part of the copy
+  const copy = dbCopy.start(config)!;
+  const done = copy.done.then((j) => tenant.platform(() => audit(req, j.error ? 'database_copy_failed' : 'database_copy', 'database', null,
+    j.error ? { error: j.error } : { companies: j.companies, rows: j.rows.reduce((n, r) => n + r.target, 0), differences: j.rows.filter((r) => r.source !== r.target).length })))
+    .catch((e: unknown) => console.error('[database copy]', dbCopy.safeError(e)));
+  if (!process.env.VERCEL) return res.redirect('/platform/database'); // the page follows the progress
+  await done; // serverless: nothing runs after the reply
+  databasePage(res);
+});
+
 router.get('/activity', (req, res) => res.render('platform/activity', { title: 'Activity', rows: all<AuditLog>('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200') }));
 
 export default router;

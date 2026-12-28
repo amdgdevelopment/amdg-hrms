@@ -1,0 +1,76 @@
+<%- include('_head') %>
+<div class="card">
+  <h2>Move to another database</h2>
+  <p>The portal now uses <b><%= current %></b>. This copies everything (plans, companies, payments, administrators, staff records, attendance, leave and uploaded files) into an <b>empty Postgres database</b>. The current database is only read.</p>
+  <div class="notice">Run the copy when nobody is using the portal. Anything added or changed while it runs may be missed.</div>
+  <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
+  <% if (test) { %>
+    <div class="alert <%= test.hasData || !test.canCreate ? 'err' : 'ok' %>" role="status">
+      Connected (Postgres <%= test.version %>).
+      <% if (test.hasData) { %>It already holds AMDG HR data<%= test.companies === null ? '' : ` (${test.companies} companies)` %>, so a copy would be refused.
+      <% } else if (!test.canCreate) { %>This user may not create schemas there, so a copy would fail.
+      <% } else { %>It holds no AMDG HR data and is ready for a copy.<% } %>
+      <% if (test.otherTables) { %>Other tables found: <%= test.otherTables %> (they are left alone).<% } %>
+    </div>
+  <% } %>
+</div>
+
+<% if (job && job.running) { %>
+<div class="card" data-refresh="3" role="status">
+  <h2>Copy in progress</h2>
+  <p><%= job.step %></p>
+  <p>This page refreshes by itself. Do not restart the portal until it has finished.</p>
+</div>
+<% } else { %>
+  <% if (job && job.error) { %>
+  <div class="card"><h2>Last copy</h2><div class="alert err mb0" role="alert"><%= job.error %></div></div>
+  <% } else if (job) {
+    const diff = job.rows.filter((r) => r.source !== r.target).length; %>
+  <div class="card">
+    <h2>Last copy</h2>
+    <% if (diff) { %><div class="alert err" role="alert">The copy finished, but <%= diff %> table(s) differ: the current database changed while it ran. To include those changes, copy again into another empty database.</div>
+    <% } else { %><div class="alert ok" role="status">The copy finished and every row count matches. Companies copied: <%= job.companies %>.</div><% } %>
+    <h3>Switch the portal to the new database</h3>
+    <ol>
+      <li>In <code>.env</code> (or your host's environment variables) set <code>DATABASE_URL</code> to the new connection string.</li>
+      <li>Remove <code>DATABASE_URL_UNPOOLED</code>, <code>POSTGRES_URL</code> and <code>DB_DRIVER</code> if they are set, or make them point at the new database: they can override it.</li>
+      <% if (envSecret) { %><li>Keep <code>SESSION_SECRET</code> exactly as it is.</li>
+      <% } else { %><li>Leave <code>SESSION_SECRET</code> empty: the key kept in the database was copied.</li><% } %>
+      <li>Restart the portal. Everyone signs in again.</li>
+    </ol>
+    <p>Nothing has switched yet. Until you restart, the portal keeps using the current database.</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Data of</th><th>Table</th><th class="num">Current</th><th class="num">Copied</th><th>Result</th></tr></thead>
+        <tbody>
+          <% job.rows.forEach((r) => { %>
+          <tr><td><%= r.scope %></td><td><%= r.table %></td><td class="num"><%= r.source %></td><td class="num"><%= r.target %></td>
+            <td><span class="badge <%= r.source === r.target ? 'b-ok' : 'b-err' %>"><%= r.source === r.target ? 'Matches' : 'Differs' %></span></td></tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <% } %>
+
+  <div class="card narrow">
+    <h2>1. Test the connection</h2>
+    <form method="post" action="/platform/database/test">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <div class="field"><label for="testUrl">Postgres connection string of the new database</label><input id="testUrl" type="password" name="url" required maxlength="1000" autocomplete="off" spellcheck="false" placeholder="postgresql://user:password@host/database"></div>
+      <button class="btn alt" type="submit">Test connection</button>
+    </form>
+  </div>
+
+  <div class="card narrow">
+    <h2>2. Copy</h2>
+    <form method="post" action="/platform/database/copy" data-confirm="Copy the whole platform into that database now?">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <div class="field"><label for="copyUrl">Postgres connection string (paste it again)</label><input id="copyUrl" type="password" name="url" required maxlength="1000" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="password">Your password</label><input id="password" type="password" name="password" required autocomplete="current-password"></div>
+      <button class="btn" type="submit">Copy</button>
+    </form>
+    <p class="hint">The connection string is not saved anywhere.</p>
+  </div>
+<% } %>
+<%- include('_foot') %>

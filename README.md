@@ -118,6 +118,23 @@ If Google can't be reached, records wait in a queue and are retried every 2 minu
 "Anyone" access only means the URL is reachable; every request must carry your secret or it is refused.
 Keep the URL and secret private.
 
+## Move to another database
+
+*Platform → Database* (main administrator) copies the whole platform, from SQLite or Postgres, into another
+**Postgres** database: platform data, every company and the uploaded files, with the same ids.
+
+1. Create an empty Postgres database. Run this when nobody is using the portal: changes made during the copy may
+   be missed.
+2. **Test connection**, then **Copy** (asks for your password). The page compares row counts table by table.
+3. Set `DATABASE_URL` in `.env` (or your host's variables) to the new database and restart. Remove
+   `DATABASE_URL_UNPOOLED`, `POSTGRES_URL` and `DB_DRIVER` if set, as they can override it. If you set
+   `SESSION_SECRET`, keep it the same; otherwise the key stored in the database is copied. Everyone signs in again.
+
+The current database is only read, and nothing switches by itself. A target that already holds AMDG HR data is
+refused, and a failed copy leaves the target unchanged. The connection string is never saved or logged. Copying to
+SQLite is not supported. On Vercel the copy must finish within the request limit (30 s, see `vercel.json`); for more
+data, run the portal on a PC with `DATABASE_URL` set to the current database and copy from there.
+
 ## Deploy to Vercel (cloud)
 
 The same code runs on Vercel with a hosted Postgres instead of the local files:

@@ -24,6 +24,8 @@ function pickDriver(): Pick {
 }
 
 const readSql = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+// The Postgres form of the tables for the platform ('platform') or one company (any other key).
+const pgSchema = (key: string) => schemaToPg(readSql(key === 'platform' ? 'platform.sql' : 'schema.sql'));
 
 function createDriver(): Driver {
   const pick = pickDriver();
@@ -70,4 +72,4 @@ function createDriver(): Driver {
   );
 }
 
-export { createDriver };
+export { createDriver, pgSchema };

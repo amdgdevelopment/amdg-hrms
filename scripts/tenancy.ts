@@ -11,6 +11,13 @@ import * as saas from '../src/saas';
 import * as mailer from '../src/mailer';
 import app from '../src/app';
 import sharp from 'sharp';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { execFile } from 'child_process';
+import * as dbCopy from '../src/dbCopy';
+import { setConnector } from '../src/driver/target';
+import type { TargetDb } from '../src/driver/target';
 
 type Mail = { to: string; subject: string; text: string };
 // The columns these checks read back.
@@ -264,6 +271,102 @@ class Client {
   r = await root.post('/platform/companies', lateForm); ok(r.status === 422 && /No subscription plan is active/.test(r.t), `console add with no active plan -> ${r.status} with a reason`);
   ok(!saas.companyBySlug('late'), 'and no company is left behind');
   for (const id of activePlans) tenant.platform(() => dbm.run('UPDATE plans SET active=1 WHERE id=?', id));
+
+  // ---------- copy the whole platform to another database (PGlite stands in for the target Postgres)
+  await settle();
+  const { PGlite } = await import('@electric-sql/pglite');
+  const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-copy-'));
+  const open = async (dir?: string) => { const d = new PGlite(dir, { parsers: { 20: (v: string) => Number(v) } }); await d.waitReady; return d; };
+  const target = await open(targetDir);
+  const adapter = (d: typeof target, failOn?: RegExp): TargetDb => ({
+    query: async (sql, params) => {
+      if (failOn?.test(sql)) throw Object.assign(new Error(`cannot write for ${secretUrl}`), { code: '53100' });
+      return { rows: (await d.query<Record<string, unknown>>(sql, params)).rows };
+    },
+    exec: async (sql) => { await d.exec(sql); },
+    close: async () => {},
+  });
+  const secretUrl = 'postgresql://copyuser:S3cretPw-zz@secret-host.example.test/hrcopy?sslmode=require';
+  const leaks = (text: string) => /copyuser|S3cretPw|secret-host|hrcopy/.test(text);
+  const logs: string[] = [];
+  const realLog = console.log, realError = console.error;
+  const capture = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  console.error = capture;
+
+  // awkward data: a reporting officer with a higher id, a deleted last record, more rows than one batch, a binary file, a stored key
+  const gamma = inCo('acme', () => {
+    const add = (code: string) => Number(dbm.run('INSERT INTO employees(emp_code,name) VALUES(?,?)', code, code).lastInsertRowid);
+    const junior = add('CP-1'), boss = add('CP-2'), gone = add('CP-3');
+    dbm.run('UPDATE employees SET reporting_officer_id=? WHERE id=?', boss, junior);
+    dbm.run('DELETE FROM employees WHERE id=?', gone);
+    dbm.tx(() => { for (let i = 0; i < 1100; i++) dbm.run('INSERT INTO audit_logs(action,details) VALUES(?,?)', 'bulk', `row ${i}`); });
+    for (let i = 0; i < 7; i++) dbm.run('INSERT INTO stored_files(name,mime,size,data) VALUES(?,?,?,?)', `copy${i}.bin`, 'application/octet-stream', 4, Buffer.from([0, 255, i, 39]));
+    return { junior, boss, gone };
+  });
+  tenant.platform(() => dbm.run("INSERT OR IGNORE INTO settings(key,value) VALUES('secret','kept-key')"));
+  const rootPw = 'Root@98765x';
+
+  r = await C().get('/platform/database'); ok(r.status === 302 && r.loc === '/platform/login', 'the database page needs the main administrator');
+  const owner = C(); await owner.login('beta', 'bina@beta.test', 'Beta@12345');
+  r = await owner.get('/platform/database'); ok(r.loc === '/platform/login', 'a company administrator cannot open it');
+  r = await owner.post('/platform/database/copy', { url: secretUrl, password: 'Beta@12345' }); ok(r.loc === '/platform/login' && !dbCopy.status(), 'nor start a copy');
+  r = await root.get('/platform/database'); ok(r.status === 200 && /Move to another database/.test(r.t) && /href="\/platform\/database"/.test(r.t), 'the main administrator sees the page and its menu link');
+
+  let connections = 0;
+  setConnector(async () => { connections++; return adapter(target); });
+  const csrf = root.csrf; root.csrf = 'x';
+  r = await root.post('/platform/database/test', { url: secretUrl }); ok(r.status === 403, 'testing needs the CSRF token');
+  root.csrf = 'x';
+  r = await root.post('/platform/database/copy', { url: secretUrl, password: rootPw }); ok(r.status === 403 && !dbCopy.status() && !connections, 'so does copying');
+  root.csrf = csrf;
+  r = await root.post('/platform/database/copy', { url: secretUrl, password: 'wrong' }); ok(r.status === 422 && /password is incorrect/.test(r.t) && !leaks(r.t) && !connections, 'copying needs the right password');
+  r = await root.post('/platform/database/copy', { url: 'mysql://copyuser:S3cretPw-zz@secret-host/hrcopy', password: rootPw }); ok(r.status === 422 && !leaks(r.t) && !connections, 'only a Postgres connection string is accepted');
+  r = await root.post('/platform/database/test', { url: secretUrl }); ok(r.status === 200 && /ready for a copy/.test(r.t) && !leaks(r.t), 'test connection reports an empty target');
+
+  setConnector(async () => { throw Object.assign(new Error(`password authentication failed for ${secretUrl}`), { code: '28P01' }); });
+  r = await root.post('/platform/database/test', { url: secretUrl }); ok(r.status === 422 && /user name or password is wrong/.test(r.t) && !leaks(r.t), 'a driver error is shown without its text');
+
+  const finished = async () => { for (let i = 0; i < 600 && dbCopy.running(); i++) await settle(); await settle(); return root.get('/platform/database'); };
+  setConnector(async () => adapter(target, /INSERT INTO "t_\d+"\."stored_files"/));
+  r = await root.post('/platform/database/copy', { url: secretUrl, password: rootPw }); ok(r.status === 302 && r.loc === '/platform/database', 'a copy starts');
+  r = await finished();
+  ok(/The copy failed/.test(r.t) && /Nothing was kept/.test(r.t) && /53100/.test(r.t) && !leaks(r.t), 'a failure part way is reported clearly and safely');
+  ok((await target.query<{ c: number }>("SELECT COUNT(*) c FROM pg_namespace WHERE nspname='platform' OR nspname LIKE 't\\_%'")).rows[0]!.c === 0, 'and leaves nothing behind in the target');
+
+  setConnector(async () => adapter(target));
+  await root.post('/platform/database/copy', { url: secretUrl, password: rootPw });
+  r = await finished();
+  ok(/every row count matches/.test(r.t) && !/Differs/.test(r.t) && /DATABASE_URL/.test(r.t) && !leaks(r.t), 'a full copy finishes with matching counts');
+  const job = dbCopy.status()!;
+  ok(job.rows.some((x) => x.table === 'stored_files' && x.target >= 7) && job.rows.some((x) => x.table === 'audit_logs' && x.target > 1100) && !job.rows.some((x) => x.table === 'sessions'), 'files and large tables are included, sessions are not');
+  const acmeSchema = `t_${saas.companyBySlug('acme')!.id}`;
+  const copied = async <T>(sql: string) => (await target.query<T>(sql)).rows[0]!;
+  const file = await copied<{ data: Uint8Array }>(`SELECT data FROM ${acmeSchema}.stored_files WHERE name='copy3.bin'`);
+  ok(Buffer.from(file.data).equals(Buffer.from([0, 255, 3, 39])), 'file bytes are unchanged');
+  ok((await copied<{ o: number }>(`SELECT reporting_officer_id o FROM ${acmeSchema}.employees WHERE id=${gamma.junior}`)).o === gamma.boss, 'ids and links between staff are preserved');
+  ok((await copied<{ value: string }>("SELECT value FROM platform.settings WHERE key='secret'")).value === 'kept-key', 'the signing key kept in the database is carried over');
+
+  const before = (await copied<{ c: number }>('SELECT COUNT(*) c FROM platform.audit_logs')).c;
+  await root.post('/platform/database/copy', { url: secretUrl, password: rootPw });
+  r = await finished();
+  ok(/already holds AMDG HR data/.test(r.t) && (await copied<{ c: number }>('SELECT COUNT(*) c FROM platform.audit_logs')).c === before, 'a target that holds data is refused and left alone');
+  r = await root.post('/platform/database/test', { url: secretUrl }); ok(/already holds AMDG HR data \(2 companies\)/.test(r.t), 'test connection says what is there');
+  setConnector(null);
+  console.error = realError;
+
+  const stored = tenant.platform(() => JSON.stringify([dbm.all('SELECT * FROM audit_logs'), dbm.all('SELECT * FROM sessions'), dbm.all('SELECT * FROM settings')]));
+  ok(/database_copy_start/.test(stored) && /database_copy_failed/.test(stored) && /database_copy_denied/.test(stored), 'copies are audited');
+  ok(!leaks(stored) && !leaks(logs.join('\n')), 'the connection string is not stored, audited or logged');
+
+  await target.close();
+  const out = await new Promise<string>((done) => execFile(process.execPath, [path.join(__dirname, 'copy-check.js'), 'beta', 'bina@beta.test', 'Beta@12345'],
+    { env: { ...process.env, DB_DRIVER: 'pglite', PGLITE_DIR: targetDir } }, (e, stdout, stderr) => done(stdout + (e ? stderr : ''))));
+  const result = /RESULT (.*)/.exec(out);
+  const app2 = result ? JSON.parse(result[1]!) as { login: number; staff: string; added: { id: number; max: number } } : null;
+  if (!app2) realLog(out);
+  ok(app2 && app2.login === 302 && /Bina/.test(app2.staff) && !/Sara Staff/.test(app2.staff), 'the app works on the copy, and companies stay apart');
+  ok(app2 && app2.added.id > app2.added.max, 'new records get fresh ids');
+  fs.rmSync(targetDir, { recursive: true, force: true });
 
   // ---------- one refused message must not hold up the others (real SMTP client, local stand-in server)
   await settle();

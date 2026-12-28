@@ -61,6 +61,10 @@
     });
   }
 
+  // Reload a page that follows a running job:  <div data-refresh="3">  (seconds)
+  var refresh = document.querySelector('[data-refresh]');
+  if (refresh) setTimeout(function () { window.location.replace(window.location.pathname); }, Number(refresh.getAttribute('data-refresh')) * 1000);
+
   // Confirm before risky actions:  <form data-confirm="Are you sure?">
   document.addEventListener('submit', function (e) {
     var form = e.target as Element;
