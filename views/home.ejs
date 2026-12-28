@@ -25,7 +25,7 @@
 
   <section class="home-sec" id="features">
     <h2>What you can do</h2>
-    <div class="home-grid">
+    <div class="home-grid swipe">
       <article><h3>Staff records</h3><p>Profiles with a 3:4 photo you crop while uploading, departments, designations and a staff directory.</p></article>
       <article><h3>QR attendance</h3><p>Staff scan a changing QR code on the office screen with their phone to check in and out.</p></article>
       <article><h3>Office location</h3><p>Set the office on a map. A check-in can then be limited to people within your chosen distance of it.</p></article>
@@ -49,7 +49,7 @@
 
   <section class="home-sec">
     <h2>Who does what</h2>
-    <div class="home-grid three">
+    <div class="home-grid three swipe">
       <article><h3>Company administrator</h3><p>Manages staff, settings, office location, attendance and the subscription.</p></article>
       <article><h3>Directors</h3><p>See staff and attendance, and approve leave.</p></article>
       <article><h3>Staff</h3><p>Mark attendance, apply for leave, and see their own records and ID card.</p></article>
@@ -58,7 +58,7 @@
 
   <section class="home-sec" id="plans">
     <h2>Plans</h2>
-    <div class="home-grid three">
+    <div class="home-grid three swipe">
       <% plans.forEach((p) => { %><article class="home-plan"><h3><%= p.name %></h3>
         <p class="home-price">₹<%= Number(p.price_month).toLocaleString('en-IN') %> <small>per month</small></p>
         <p>Up to <%= p.max_staff %> active staff</p></article><% }) %>

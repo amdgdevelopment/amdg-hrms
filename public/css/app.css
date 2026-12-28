@@ -199,12 +199,11 @@ fieldset+fieldset{border-top:1px solid var(--line);padding-top:.4rem}
 
 /* ---------- mobile polish: touch targets, swipe rows, scroll-snap ---------- */
 html{scroll-behavior:smooth}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition-duration:.01ms!important;animation-duration:.01ms!important}}
-.tbl-wrap,.tabs,.stat-row{-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.tbl-wrap,.tabs,.swipe,.grid,.pbar nav{-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 @media (max-width:820px){
   body{font-size:15.5px}
   .top{position:sticky;top:0;padding:.55rem .8rem;gap:.5rem;padding-top:max(.55rem,env(safe-area-inset-top))}
-  .top h1{font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .top h1{font-size:1.05rem;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .menu-btn{display:grid;place-items:center;width:42px;height:42px;border-radius:10px;font-size:1.4rem;color:var(--navy)}
   .menu-btn:active{background:#eef3f8}
   .bell{display:grid;place-items:center;width:42px;height:42px}
@@ -212,7 +211,7 @@ html{scroll-behavior:smooth}
   .card{padding:.9rem;border-radius:12px}
 
   /* sidebar drawer: roomy touch targets, scrolls, swipe to close */
-  .side{width:min(82vw,300px);overscroll-behavior:contain;box-shadow:none}
+  .side{width:min(82vw,300px);overscroll-behavior:contain;box-shadow:0 0 0 0 rgba(0,0,0,0)}
   .side nav a{padding:.75rem .9rem;font-size:1rem}
   .side-foot a,.linklike{padding:.5rem 0}
 
@@ -226,26 +225,29 @@ html{scroll-behavior:smooth}
   .row.between{gap:.5rem}
 
   /* tabs & chips: one swipeable row */
-  .tabs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;margin-inline:-.75rem;padding:0 .75rem .3rem;scrollbar-width:none}
+  .tabs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;margin-inline:-.75rem;padding:0 .75rem .3rem;scroll-padding-inline:.75rem;scrollbar-width:none}
   .tabs::-webkit-scrollbar{display:none}
   .tabs a{flex:none;scroll-snap-align:start;padding:.55rem 1rem;white-space:nowrap}
 
   /* stat cards: swipeable carousel */
-  .grid:has(>.stat){display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:.7rem;margin-inline:-.75rem;padding:.1rem .75rem .5rem;scrollbar-width:none}
+  .grid:has(>.stat){display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:.7rem;margin-inline:-.75rem;padding:.1rem .75rem .5rem;scroll-padding-inline:.75rem;scrollbar-width:none}
   .grid:has(>.stat)::-webkit-scrollbar{display:none}
   .grid:has(>.stat)>.stat{flex:0 0 62%;max-width:230px;scroll-snap-align:start}
 
   /* tables: swipe sideways, first column stays put, edge fade hints more */
-  .tbl-wrap{margin-inline:-.9rem;padding-inline:0;scroll-snap-type:x proximity;scrollbar-width:thin;
-    -webkit-mask-image:linear-gradient(90deg,#000 94%,transparent);mask-image:linear-gradient(90deg,#000 94%,transparent)}
+  .tbl-wrap{margin-inline:-.9rem;scrollbar-width:thin}
   .card.flat .tbl-wrap{margin-inline:0}
-  .tbl-wrap table{min-width:560px}
-  .tbl-wrap th:first-child,.tbl-wrap td:first-child{position:sticky;left:0;background:#fff;z-index:1;box-shadow:1px 0 0 var(--line)}
+  .tbl-wrap table:has(tr>:nth-child(4)){min-width:560px}
+  .tbl-wrap th:first-child,.tbl-wrap td:first-child{position:sticky;left:0;background:#fff;z-index:1;box-shadow:1px 0 0 var(--line);max-width:44vw}
   .tbl-wrap th:first-child{background:#f6f9fc}
   .reg th:first-child,.reg td:first-child{min-width:0}
+  /* where the first column is only an ID, keep the name in view instead */
+  .tbl-wrap table.pin-name tr>:first-child{position:static;box-shadow:none}
+  .tbl-wrap table.pin-name tr>:nth-child(2):not([colspan]){position:sticky;left:0;z-index:1;box-shadow:1px 0 0 var(--line);max-width:44vw}
+  .tbl-wrap table.pin-name td:nth-child(2){background:#fff}
 
   /* calendar: swipe the month grid instead of squashing it */
-  .cal{min-width:620px}
+  .cal{min-width:620px}.cal.day{min-width:0}
   .cal-scroll,.cal-wrap{overflow-x:auto}
   .legend{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
 
@@ -295,11 +297,12 @@ main:focus{outline:none}
 /* touch screens and narrow windows: 42px targets, closed drawer out of the tab order */
 .shell.collapsed .side{visibility:hidden}
 @media (max-width:820px){
-  .side{visibility:hidden;transition:transform .2s,visibility 0s .2s}
-  .side.open,.shell.collapsed .side.open{visibility:visible;transition:transform .2s}
+  .side{visibility:hidden;transition:transform .24s ease,box-shadow .24s ease,visibility 0s .24s}
+  .side.open,.shell.collapsed .side.open{visibility:visible;transition:transform .24s ease,box-shadow .24s ease}
   .leaflet-bar a,.leaflet-touch .leaflet-bar a{width:42px;height:42px;line-height:42px}
-  .btn,.btn.sm{min-height:42px}
+  .btn,.btn.sm{min-height:42px;min-width:42px}
   .side-foot a,.linklike,.row.between>a:not(.btn),.auth-link a,.inline-check,summary{display:flex;align-items:center;min-height:42px}
+  .row.between>a:not(.btn),.home-bar nav a{min-width:42px;justify-content:center}
   .auth-link a{display:inline-flex}
   .card-link{display:inline-flex;align-items:center;min-height:42px}
   .tabs a{display:inline-flex;align-items:center;min-height:42px}
@@ -307,7 +310,9 @@ main:focus{outline:none}
   .pw-eye{width:42px;height:42px;right:.15rem}
   .pbar{gap:.4rem;padding:.6rem .75rem}
   .pbar b{flex:1;min-width:0}
-  .pbar nav{order:3;width:100%}
+  .pbar nav{order:3;width:100%;min-width:0;flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none}
+  .pbar nav::-webkit-scrollbar{display:none}
+  .pbar nav a{flex:none;scroll-snap-align:start;padding:0 .9rem}
   .pwrap{padding:.9rem .75rem}
 }
 /* public homepage */
@@ -331,3 +336,63 @@ main:focus{outline:none}
 .home-foot{text-align:center;color:var(--mute);border-top:1px solid var(--line);margin-top:2rem;padding:1.2rem}
 @media (max-width:820px){.home-grid,.home-grid.three{grid-template-columns:repeat(2,minmax(0,1fr))}.home-logo{display:none}}
 @media (max-width:520px){.home-grid,.home-grid.three{grid-template-columns:minmax(0,1fr)}.home-hero h1{font-size:1.5rem}.home-bar,.home-hero,.home-sec{padding-left:1rem;padding-right:1rem}}
+
+/* ---------- phones: swipe rows, more 42px targets ---------- */
+[id]{scroll-margin-top:72px}
+.kv dd,code{overflow-wrap:anywhere}
+.tap{display:inline-flex;align-items:center;justify-content:center;min-width:42px;min-height:42px;margin:0;cursor:pointer}
+/* edge fade: app.js marks a row that has more to swipe to; without JavaScript the row still scrolls */
+[data-more-right]{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
+[data-more-left]:not(.tbl-wrap){-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px);mask-image:linear-gradient(90deg,transparent,#000 28px)}
+[data-more-left][data-more-right]:not(.tbl-wrap){-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
+[data-more-left]:focus-visible,[data-more-right]:focus-visible{-webkit-mask-image:none!important;mask-image:none!important}
+@media (max-width:820px){
+  .tbl-wrap td a:not(.btn),.card small+a,.kv dd a,.card-link,.row.between b>a{display:inline-flex;align-items:center;min-height:42px;min-width:42px}
+  a.ev{display:flex;align-items:center;min-height:42px}
+  .cal .d>a:not(.ev){display:inline-flex;align-items:center;min-height:42px}
+  .tbl-wrap td{vertical-align:middle}
+  td>.row{flex-wrap:nowrap}
+  input[type=range]{min-height:42px}
+  .row>input.grow{flex:1 1 100%}
+  .filters>.row .btn{flex:0 0 auto}
+  .filters>.row{flex:1 1 100%}.filters>.row b{min-width:0!important;flex:1}
+  /* a short list reads better stacked than as a wide table */
+  .tbl-wrap table.notes.notes{display:block;min-width:0}
+  .notes tbody{display:block}
+  .notes tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:.5rem;padding:.5rem .75rem;border-bottom:1px solid var(--line)}
+  .notes td,.tbl-wrap .notes td:first-child{display:block;position:static;box-shadow:none;background:none;border:0;padding:0;max-width:none;overflow-wrap:anywhere}
+  .notes td:nth-child(1){grid-column:1;grid-row:1/3}
+  .notes td:nth-child(2){grid-column:2;grid-row:1}
+  .notes td:nth-child(3){grid-column:2;grid-row:2;font-size:.8rem}
+  .notes td:nth-child(4){grid-column:3;grid-row:1/3}
+  .notes .btn{min-width:42px}
+}
+@media (max-width:640px){
+  .grid.swipe,.home-grid.swipe,.home-grid.three.swipe{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:.7rem;margin-inline:-.75rem;padding:.1rem .75rem .6rem;scroll-padding-inline:.75rem;scrollbar-width:thin}
+  .home-grid.swipe,.home-grid.three.swipe{margin-inline:-1rem;padding-inline:1rem;scroll-padding-inline:1rem}
+  .swipe>*{flex:0 0 78%;scroll-snap-align:start}
+  .home-bar nav{width:100%;gap:.3rem .9rem}.home-bar nav .btn{margin-left:auto}
+}
+
+/* ---------- motion: short, transform and opacity only; the QR screen and scanner stay still ---------- */
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.content>*:not(.stage):not(.scan):not(form),.pwrap>*:not(form),.auth,.home-hero>*{animation:rise .32s ease-out backwards}
+.content>*:nth-child(2),.pwrap>*:nth-child(2){animation-delay:.04s}
+.content>*:nth-child(n+3),.pwrap>*:nth-child(n+3){animation-delay:.08s}
+.stat{animation:rise .32s ease-out backwards}
+.stat:nth-child(2){animation-delay:.05s}.stat:nth-child(3){animation-delay:.1s}.stat:nth-child(n+4){animation-delay:.15s}
+.btn,.tabs a,.pbar nav a,.side nav a{transition:background-color .15s ease,color .15s ease,transform .1s ease,box-shadow .15s ease}
+.btn:not([disabled]):active,.tabs a:active,.pbar nav a:active,.side nav a:active{transform:scale(.97)}
+.home-grid article{transition:transform .18s ease,box-shadow .18s ease}
+@media (hover:hover){
+  .btn:not([disabled]):hover{box-shadow:0 3px 10px rgba(23,50,77,.22)}
+  .home-grid article:hover{transform:translateY(-3px);box-shadow:0 8px 20px rgba(23,50,77,.12)}
+}
+.reveal{opacity:0;transform:translateY(18px)}
+.reveal.in,.reveal:focus-within{opacity:1;transform:none;transition:opacity .45s ease,transform .45s ease}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .reveal{opacity:1;transform:none}
+}
+@media print{*{animation:none!important;transition:none!important}.reveal{opacity:1!important;transform:none!important}[data-more-left],[data-more-right]{-webkit-mask-image:none!important;mask-image:none!important}}

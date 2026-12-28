@@ -50,7 +50,7 @@
     <tr><th>Permission</th><th class="center">Director</th><th class="center">Assistant Director</th><th class="center">Staff</th></tr>
     <% PERMS.forEach(([perm, label]) => { %><tr><td><%= label %></td>
       <% ['director','asst_director','staff'].forEach((role) => { const p = perms.find((x) => x.role === role && x.perm === perm); %>
-        <td class="center"><input type="checkbox" name="<%= role %>__<%= perm %>" <%= p && p.allowed ? 'checked' : '' %>></td><% }) %></tr><% }) %>
+        <td class="center"><label class="tap"><input type="checkbox" name="<%= role %>__<%= perm %>" aria-label="<%= label %>: <%= role.replace('_', ' ') %>" <%= p && p.allowed ? 'checked' : '' %>></label></td><% }) %></tr><% }) %>
   </table></div>
   <button class="btn mt" type="submit">Save permissions</button>
 </form>
@@ -81,11 +81,11 @@
       <tr>
         <td><b><%= t.name %></b> <small><%= t.code %></small></td>
         <td><input form="<%= f %>" type="number" step="0.5" min="0" name="annual_entitlement" value="<%= t.annual_entitlement %>" style="width:80px"></td>
-        <td><input form="<%= f %>" type="checkbox" name="half_day_allowed" <%= t.half_day_allowed ? 'checked' : '' %>></td>
-        <td><input form="<%= f %>" type="checkbox" name="carry_forward" <%= t.carry_forward ? 'checked' : '' %>></td>
+        <td><label class="tap"><input form="<%= f %>" type="checkbox" name="half_day_allowed" aria-label="<%= t.name %>: half day" <%= t.half_day_allowed ? 'checked' : '' %>></label></td>
+        <td><label class="tap"><input form="<%= f %>" type="checkbox" name="carry_forward" aria-label="<%= t.name %>: carry forward" <%= t.carry_forward ? 'checked' : '' %>></label></td>
         <td><input form="<%= f %>" type="number" step="0.5" min="0" name="max_carry" value="<%= t.max_carry %>" style="width:70px"></td>
-        <td><input form="<%= f %>" type="checkbox" name="unlimited" <%= t.unlimited ? 'checked' : '' %>></td>
-        <td><input form="<%= f %>" type="checkbox" name="active" <%= t.active ? 'checked' : '' %>></td>
+        <td><label class="tap"><input form="<%= f %>" type="checkbox" name="unlimited" aria-label="<%= t.name %>: unpaid" <%= t.unlimited ? 'checked' : '' %>></label></td>
+        <td><label class="tap"><input form="<%= f %>" type="checkbox" name="active" aria-label="<%= t.name %>: active" <%= t.active ? 'checked' : '' %>></label></td>
         <td><form id="<%= f %>" method="post" action="/settings/leave-types/<%= t.id %>"><input type="hidden" name="_csrf" value="<%= csrf %>"></form>
           <label class="inline-check"><input form="<%= f %>" type="checkbox" name="apply_now"> apply to this year</label><button form="<%= f %>" class="btn sm" type="submit">Save</button></td>
       </tr>

@@ -33,7 +33,8 @@
     var sx = 0, sy = 0, tracking = false;
     document.addEventListener('touchstart', function (e) {
       var t = e.touches[0]!; sx = t.clientX; sy = t.clientY;
-      tracking = window.innerWidth <= 820 && (sx < 22 || side.classList.contains('open'));
+      // a swipe that scrolls a row back must not also open the menu
+      tracking = window.innerWidth <= 820 && (side.classList.contains('open') || (sx < 22 && !(e.target as Element).closest('[data-more-left]')));
     }, { passive: true });
     document.addEventListener('touchend', function (e) {
       if (!tracking) return; tracking = false;
@@ -138,6 +139,39 @@
       document.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="' + name + '"]').forEach(function (c) { c.checked = all.checked; });
     });
   });
+
+  // Swipe rows: mark the edges that have more, and let the keyboard scroll a row that overflows.
+  var rows = document.querySelectorAll<HTMLElement>('.tbl-wrap, .tabs, .pbar nav, .grid, .swipe, .cal-scroll, .legend');
+  var mark = function (row: HTMLElement) {
+    var max = row.scrollWidth - row.clientWidth, over = max > 4 && getComputedStyle(row).overflowX !== 'visible';
+    row.toggleAttribute('data-more-left', over && row.scrollLeft > 4);
+    row.toggleAttribute('data-more-right', over && row.scrollLeft < max - 4);
+    if (row.matches('nav, .tabs')) return; // their links are already reachable with Tab
+    if (over && !row.hasAttribute('tabindex')) {
+      row.tabIndex = 0;
+      row.setAttribute('role', 'region');
+      row.setAttribute('aria-label', row.matches('.tbl-wrap') ? 'Table, scrolls sideways' : 'Row, scrolls sideways');
+    } else if (!over && row.getAttribute('role') === 'region') {
+      ['tabindex', 'role', 'aria-label'].forEach(function (n) { row.removeAttribute(n); });
+    }
+  };
+  rows.forEach(function (row) {
+    var on = row.querySelector<HTMLElement>(':scope > a.on'); // bring the current tab into view
+    if (on) row.scrollLeft += on.getBoundingClientRect().left - row.getBoundingClientRect().left - 40;
+    row.addEventListener('scroll', function () { mark(row); }, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(function () { mark(row); }).observe(row);
+    mark(row);
+  });
+
+  // Homepage: sections below the fold fade up as they are reached. Without this script they are simply shown.
+  if (window.IntersectionObserver && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    var seen = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('in'); seen.unobserve(en.target); } });
+    });
+    document.querySelectorAll('.home-sec').forEach(function (sec) {
+      if (sec.getBoundingClientRect().top > window.innerHeight) { sec.classList.add('reveal'); seen.observe(sec); }
+    });
+  }
 
   window.__csrf = csrf;
 })();

@@ -7,7 +7,7 @@
   <button class="btn" type="submit">Search</button>
   <% if (user.role === 'admin') { %><a class="btn amber" href="/staff/new">+ Add staff</a><% } %>
 </form>
-<div class="card flat"><div class="tbl-wrap"><table>
+<div class="card flat"><div class="tbl-wrap"><table class="pin-name">
   <tr><th>ID</th><th>Name</th><th>Designation</th><th>Department</th><th>Role</th><th>Contact</th><th>Status</th></tr>
   <% rows.forEach((e) => { %>
     <tr><td><%= e.emp_code %></td><td><div class="row" style="flex-wrap:nowrap"><% if (e.photo) { %><img class="avatar" src="/files/<%= e.photo %>" alt="" loading="lazy"><% } else { %><span class="avatar ph"><%= e.name.trim()[0].toUpperCase() %></span><% } %><a href="/staff/<%= e.id %>"><b><%= e.name %></b></a></div></td><td><%= e.designation || '' %></td><td><%= e.department || '' %></td>

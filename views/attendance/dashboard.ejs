@@ -22,7 +22,7 @@
   <form method="post" action="/attendance/sheet/resync" class="row" data-confirm="Re-send this month's records to the Google Sheet?"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="month" name="month" value="<%= date.slice(0,7) %>" style="width:auto"><button class="btn alt sm" type="submit">Resend month</button></form>
 </div>
 <% } %>
-<div class="card flat"><div class="tbl-wrap"><table>
+<div class="card flat"><div class="tbl-wrap"><table class="pin-name">
   <tr><th>ID</th><th>Name</th><th>Department</th><th>Status</th><th>Check-ins / outs</th><th>Total hours</th><th>Source</th><% if (user.role === 'admin') { %><th></th><% } %></tr>
   <% rows.forEach((r) => { %>
     <tr><td><%= r.emp_code %></td><td><a href="/staff/<%= r.id %>"><%= r.name %></a><br><small><%= r.designation || '' %></small></td><td><%= r.department || '' %></td>

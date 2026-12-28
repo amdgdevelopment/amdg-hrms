@@ -18,7 +18,7 @@
 <% rows.forEach((a) => { %>
   <div class="card">
     <div class="row between">
-      <div><% if (user.role === 'admin') { %><input type="checkbox" name="ids" value="<%= a.id %>" form="bulkForm" aria-label="Select application <%= a.id %>"> <% } %><b><a href="/leave/<%= a.id %>"><%= a.name %></a></b> <small><%= a.emp_code %> · <%= a.designation || '' %> · <%= a.department || '' %></small></div>
+      <div><% if (user.role === 'admin') { %><label class="tap"><input type="checkbox" name="ids" value="<%= a.id %>" form="bulkForm" aria-label="Select application <%= a.id %>"></label> <% } %><b><a href="/leave/<%= a.id %>"><%= a.name %></a></b> <small><%= a.emp_code %> · <%= a.designation || '' %> · <%= a.department || '' %></small></div>
       <span class="badge <%= badge(a.status) %>"><%= statusText(a.status) %></span>
     </div>
     <div class="grid g3 mt">
