@@ -2,6 +2,13 @@
 (function () {
   var csrf = document.body.getAttribute('data-csrf');
 
+  // Work schedule form: ticking or unticking a day means the days are custom.
+  document.querySelectorAll('[data-days-mode]').forEach(function (box) {
+    box.addEventListener('change', function (e) {
+      if ((e.target as HTMLInputElement).name === 'working_days') box.querySelector<HTMLInputElement>('input[name="days_mode"][value="custom"]')!.checked = true;
+    });
+  });
+
   // Multipart (file upload) forms are parsed after the CSRF check, so send the token in the URL too.
   document.querySelectorAll('form[enctype="multipart/form-data"]').forEach(function (f) {
     var a = f.getAttribute('action') || window.location.pathname;

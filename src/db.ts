@@ -63,13 +63,17 @@ function hasPerm(role: Role, perm: string) {
 }
 
 // ---- employee id generator: <company prefix>-0001
+// Continues from the highest number in the company's own series, so IDs typed by hand in another style do not disturb it.
 function nextEmpCode() {
-  const r = get<{ emp_code: string }>("SELECT emp_code FROM employees ORDER BY id DESC LIMIT 1");
-  let n = 0;
-  if (r) { const m = /(\d+)$/.exec(r.emp_code); if (m) n = parseInt(m[1]!, 10); }
   const prefix = setting('emp_prefix');
+  const start = `${prefix}-`.toUpperCase();
+  let n = 0;
+  for (const r of all<{ emp_code: string }>('SELECT emp_code FROM employees')) {
+    const rest = r.emp_code.toUpperCase().startsWith(start) ? r.emp_code.slice(start.length) : '';
+    if (/^\d{1,9}$/.test(rest)) n = Math.max(n, Number(rest));
+  }
   let code;
-  do { n++; code = `${prefix}-${String(n).padStart(4, '0')}`; } while (get('SELECT 1 FROM employees WHERE emp_code=?', code));
+  do { n++; code = `${prefix}-${String(n).padStart(4, '0')}`; } while (get('SELECT 1 FROM employees WHERE upper(emp_code)=upper(?)', code));
   return code;
 }
 

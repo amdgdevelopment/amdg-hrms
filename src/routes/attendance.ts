@@ -10,6 +10,7 @@ import * as qr from '../qr';
 import * as att from '../attendanceStatus';
 import * as sheets from '../sheets';
 import * as punches from '../punches';
+import * as reminders from '../reminders';
 import T from '../time';
 import type { Request, Response } from 'express';
 import type { Position } from '../punches';
@@ -32,13 +33,14 @@ function record(req: Request, res: Response, session: AttendanceSession, geo: Po
   const r = punches.scan(u.employee_id, session.kind, req.ip, geo);
   if (!r.ok) return showResult(res, false, r.title, r.message);
   sheets.enqueue(r.id);
+  if (r.kind === 'in' && r.late) reminders.lateCheckIn(u.id, u.employee_id, r.now);
   audit(req, r.kind === 'in' ? 'attendance_checkin' : 'attendance_checkout', 'attendance', r.id, { time: r.now, late: !!r.late, early: !!(r.row && r.row.early), totalMinutes: r.total, distanceM: dist });
   const total = `Total worked today: ${T.fmtDur(r.total)}.`;
   const near = dist === null || dist === undefined ? '' : ` Location checked (${dist} m from the office screen).`;
   if (r.kind === 'in') {
     return showResult(res, true, r.late ? 'Checked in (late)' : 'Checked in', `Check-in recorded at ${T.fmtTime(r.now)}.${r.late ? ' This is after the grace period, so it is marked as Late Arrival.' : ''}${r.first ? '' : ' Welcome back.'}${near}`, { time: r.now });
   }
-  return showResult(res, true, 'Checked out', `Check-out recorded at ${T.fmtTime(r.now)}. ${total}${r.row.early ? ' This is before the office closing time (Early Departure).' : ''}${r.missingIn ? ' No check-in was found for today; Administration can review this.' : ''}${near} You can check in again if you return.`, { time: r.now });
+  return showResult(res, true, 'Checked out', `Check-out recorded at ${T.fmtTime(r.now)}. ${total}${r.row.early ? ' This is before your scheduled end time (Early Departure).' : ''}${r.missingIn ? ' No check-in was found for today; Administration can review this.' : ''}${near} You can check in again if you return.`, { time: r.now });
 }
 
 // Checks every rule that does not depend on the phone's position.
@@ -236,7 +238,7 @@ interface ManualEntry { employee_id: number; date: string; check_in?: string; ch
 function applyManual(req: Request, { employee_id, date, check_in, check_out, status, reason }: ManualEntry) {
   const ci = T.isTime(check_in) ? check_in.slice(0, 5) + ':00' : null;
   const co = T.isTime(check_out) ? check_out.slice(0, 5) + ':00' : null;
-  const f = att.flagsFor(ci, co);
+  const f = att.flagsFor(employee_id, date, ci, co);
   const before = get<Attendance>('SELECT * FROM attendance WHERE employee_id=? AND date=?', employee_id, date);
   let id: number;
   if (before) {

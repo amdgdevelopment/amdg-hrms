@@ -252,3 +252,26 @@ CREATE TABLE IF NOT EXISTS stored_files (
   data       BLOB NOT NULL,
   created_at TEXT
 );
+
+-- Reminders already sent, so that a restart or a second run of the job never repeats one.
+CREATE TABLE IF NOT EXISTS reminders_sent (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind       TEXT NOT NULL,
+  ref        TEXT NOT NULL,
+  user_id    INTEGER NOT NULL,
+  created_at TEXT,
+  UNIQUE (kind, ref, user_id)
+);
+
+-- Per-person working hours and weekly work days, from a date onwards. NULL = organisation default.
+CREATE TABLE IF NOT EXISTS employee_schedules (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id    INTEGER NOT NULL REFERENCES employees(id),
+  effective_from TEXT NOT NULL,
+  start_time     TEXT,
+  end_time       TEXT,
+  working_days   TEXT,
+  created_by     INTEGER,
+  created_at     TEXT,
+  UNIQUE (employee_id, effective_from)
+);

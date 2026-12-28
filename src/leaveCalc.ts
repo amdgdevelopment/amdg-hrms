@@ -1,30 +1,18 @@
-import { get, all, run, setting, ensureBalances } from './db';
+import { get, all, run, ensureBalances } from './db';
+import * as schedule from './schedule';
 import T from './time';
-import type { CalendarEvent, LeaveApplication, LeaveBalance, LeaveType } from './types/rows';
+import type { LeaveApplication, LeaveBalance, LeaveType } from './types/rows';
 
 export type BalanceRow = LeaveBalance & { name: string; code: string; unlimited: number; remaining: number };
 
-function workingDaySet() {
-  return new Set(String(setting('working_days')).split(',').filter(Boolean).map(Number));
-}
-function holidaySet(from: string, to: string) {
-  const s = new Set<string>();
-  for (const h of all<CalendarEvent>("SELECT start_date,end_date FROM calendar_events WHERE type='holiday' AND start_date<=? AND COALESCE(end_date,start_date)>=?", to, from)) {
-    for (const d of T.range(h.start_date, h.end_date || h.start_date)) s.add(d);
-  }
-  return s;
-}
-function isWorkingDay(date: string, wd = workingDaySet(), hol = holidaySet(date, date)) {
-  return wd.has(T.dow(date)) && !hol.has(date);
-}
-
-// Counts leave days between from..to, skipping non-working days and holidays.
+// Counts one person's leave days between from..to, skipping their weekly off days and holidays
+// (company-wide ones and their own department's).
 // halfDay: null | 'first' | 'second' (only valid when from === to).
-function leaveDays(from: string, to: string, halfDay: string | null) {
-  const wd = workingDaySet();
-  const hol = holidaySet(from, to);
+function leaveDays(employeeId: number, from: string, to: string, halfDay: string | null) {
+  const sch = schedule.load([employeeId]);
+  const holiday = schedule.holidays([employeeId], from, to);
   let n = 0;
-  for (const d of T.range(from, to)) if (isWorkingDay(d, wd, hol)) n++;
+  for (const d of T.range(from, to)) if (!holiday(employeeId, d) && schedule.worksOn(sch(employeeId, d), d)) n++;
   if (halfDay && from === to && n === 1) return 0.5;
   return n;
 }
@@ -55,4 +43,4 @@ function availableFor(employeeId: number, leaveTypeId: number, year: number) {
   return b ? b.entitled + b.carried - b.used - b.pending : 0;
 }
 
-export { workingDaySet, holidaySet, isWorkingDay, leaveDays, balanceRows, adjust, availableFor };
+export { leaveDays, balanceRows, adjust, availableFor };

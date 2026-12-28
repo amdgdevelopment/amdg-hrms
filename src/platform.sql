@@ -79,3 +79,46 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   ip         TEXT,
   created_at TEXT
 );
+
+-- One-time links sent by email (password reset, address verification). Only a hash of the link's secret is kept.
+CREATE TABLE IF NOT EXISTS account_tokens (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  purpose        TEXT NOT NULL CHECK (purpose IN ('reset','verify')),
+  scope          TEXT NOT NULL CHECK (scope IN ('user','platform')),
+  company_id     INTEGER NOT NULL DEFAULT 0,
+  account_id     INTEGER NOT NULL DEFAULT 0,
+  email          TEXT NOT NULL,
+  pw_fingerprint TEXT NOT NULL DEFAULT '',
+  token_hash     TEXT NOT NULL UNIQUE,
+  expires_at     BIGINT NOT NULL,
+  used_at        BIGINT NOT NULL DEFAULT 0,
+  created_at     BIGINT NOT NULL
+);
+
+-- Email verification of companies that signed up themselves. No row means verified.
+CREATE TABLE IF NOT EXISTS company_verification (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id  INTEGER NOT NULL UNIQUE REFERENCES companies(id),
+  email       TEXT NOT NULL,
+  verified_at TEXT,
+  created_at  TEXT
+);
+
+-- Main administrators who have been disabled. A row here blocks sign-in and password reset.
+CREATE TABLE IF NOT EXISTS platform_admin_disabled (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  admin_id    INTEGER NOT NULL UNIQUE REFERENCES platform_admins(id),
+  disabled_by INTEGER,
+  disabled_at TEXT
+);
+
+-- Sign-in code requests of main administrators. The code is not stored in any form, only its expiry and tries.
+CREATE TABLE IF NOT EXISTS platform_login_codes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  admin_id   INTEGER NOT NULL,
+  expires_at BIGINT NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  used_at    BIGINT NOT NULL DEFAULT 0,
+  verified   INTEGER NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL
+);

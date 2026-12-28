@@ -5,6 +5,7 @@
     <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
     <h1><%= found ? found.name : platformName %></h1>
     <p class="sub"><%= org.tagline %></p>
+    <% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>
     <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
     <form method="post" action="/login" autocomplete="on">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
@@ -18,6 +19,7 @@
     </form>
     <p class="center mute auth-link"><a href="/forgot">Forgot password?</a></p>
     <% if (signupOpen) { %><div class="auth-alt"><p class="center mute">New company?</p><a class="btn alt block" href="/register">Register and start a free trial</a></div><% } %>
+    <%- include('partials/credit') %>
   </div>
 </div>
 <%- include('partials/foot') %>

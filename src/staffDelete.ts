@@ -24,6 +24,7 @@ function deleteEmployee(id: number) {
     run('DELETE FROM attendance WHERE employee_id=?', id);
     run('DELETE FROM attendance_corrections WHERE employee_id=?', id);
     run('DELETE FROM employee_documents WHERE employee_id=?', id);
+    run('DELETE FROM employee_schedules WHERE employee_id=?', id);
     for (const f of files) run('DELETE FROM stored_files WHERE name=?', f);
     if (emp.user_id) {
       run('DELETE FROM notifications WHERE user_id=?', emp.user_id);

@@ -9,7 +9,7 @@
       <button class="btn alt" name="kind" value="in" type="submit">Check-in only</button>
       <button class="btn alt" name="kind" value="out" type="submit">Check-out only</button>
     </form>
-    <p class="mute mt">Office hours: <%= org.office_start %> – <%= org.office_end %> · Grace: <%= org.grace_minutes %> min. Change these in Settings.</p>
+    <p class="mute mt">Default office hours: <%= org.office_start %> – <%= org.office_end %> · Grace: <%= org.grace_minutes %> min. Change these in Settings; individual schedules are set on each staff profile.</p>
   </div>
 <% } else { %>
   <div class="stage" id="qrStage">

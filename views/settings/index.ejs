@@ -6,6 +6,7 @@
 <form class="card" id="general" method="post" action="/settings/general">
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <h2>Organisation &amp; attendance rules</h2>
+  <p class="mute">Office start, office end and working days are the defaults. A work schedule on a staff profile overrides them.</p>
   <div class="form-grid">
     <div class="field"><label>Organisation name</label><input name="org_name" value="<%= s.org_name %>" required></div>
     <div class="field"><label>Tagline</label><input name="tagline" value="<%= s.tagline %>"></div>

@@ -5,6 +5,7 @@ import * as sheets from './src/sheets';
 import * as qr from './src/qr';
 import * as mailer from './src/mailer';
 import * as saas from './src/saas';
+import * as reminders from './src/reminders';
 import * as tls from './src/tls';
 import { PLATFORM_NAME } from './src/db';
 
@@ -18,9 +19,11 @@ app.listen(PORT, '0.0.0.0', () => {
   for (const ip of qr.lanAddresses()) console.log(`  Phones  : http://${ip}:${PORT}   (same Wi-Fi / LAN)`);
   console.log(`  Main admin: http://localhost:${PORT}/platform`);
   if (!mailer.configured()) console.log('  Email is off: set SMTP_USER and SMTP_PASS in .env to send notifications.');
+  else if (!mailer.linksEnabled()) console.log('  APP_URL is empty: password reset and email verification links are off.');
   sheets.start();
   mailer.start();
   saas.start();
+  reminders.start();
 });
 
 // Secure address, needed for the live in-app camera scanner.

@@ -4,9 +4,23 @@
   <div class="auth-card">
     <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
     <h1>Forgot password</h1>
+    <% if (!enabled) { %>
     <p class="sub">Passwords are reset by Administration.</p>
     <p>Please contact the <b>Administration</b> office. They will give you a temporary password, which you must change when you sign in.</p>
-    <a class="btn alt block" href="/login">Back to sign in</a>
+    <% } else if (sent) { %>
+    <div class="alert ok" role="status">If those details match an active account with an email address, a reset link has been sent. It works for 30 minutes.</div>
+    <p class="mute">No email? Check your spam folder. If your account has no email address, ask Administration to reset your password.</p>
+    <% } else { %>
+    <p class="sub">We will email you a link to choose a new one.</p>
+    <form method="post" action="/forgot">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <div class="field"><label for="company">Company code</label><input id="company" name="company" value="<%= code %>" required autocapitalize="none" spellcheck="false" <%= code ? '' : 'autofocus' %>></div>
+      <div class="field"><label for="identifier">Email, mobile or Employee ID</label><input id="identifier" name="identifier" required autocomplete="username" aria-describedby="no-email" <%= code ? 'autofocus' : '' %>>
+        <div class="hint" id="no-email">No email address on your account? Ask Administration to reset your password.</div></div>
+      <button class="btn block" type="submit">Send reset link</button>
+    </form>
+    <% } %>
+    <p class="center auth-link"><a href="/login">Back to sign in</a></p>
   </div>
 </div>
 <%- include('partials/foot') %>

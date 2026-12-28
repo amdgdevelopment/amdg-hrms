@@ -1,11 +1,13 @@
 <%- include('_head') %>
+<% const toVerify = typeof unverified === 'object' && unverified && unverified.email; %>
 <div class="card">
   <div class="row between">
     <div><h2 class="mb0"><%= c.name %></h2><div class="mute">Code <b><%= c.slug %></b> · <%= c.contact_name %> · <%= c.contact_email %><%= c.contact_phone ? ' · ' + c.contact_phone : '' %></div>
-      <div><span class="badge <%= c.state === 'active' ? 'b-ok' : c.state === 'trial' ? 'b-info' : 'b-err' %>"><%= c.state %></span> <%= c.used %> active staff<%= c.ends ? ' · ends ' + T.fmtDate(c.ends) : '' %></div></div>
+      <div><span class="badge <%= c.state === 'active' ? 'b-ok' : c.state === 'trial' ? 'b-info' : 'b-err' %>"><%= c.state %></span><% if (toVerify) { %> <span class="badge b-warn">email not verified</span><% } %> <%= c.used %> active staff<%= c.ends ? ' · ends ' + T.fmtDate(c.ends) : '' %></div></div>
     <div class="row">
       <form method="post" action="/platform/companies/<%= c.id %>/support"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn" type="submit">Manage staff</button></form>
       <form method="post" action="/platform/companies/<%= c.id %>/support"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="to" value="settings"><button class="btn alt" type="submit">Settings &amp; office location</button></form>
+      <% if (toVerify) { %><form method="post" action="/platform/companies/<%= c.id %>/verify" data-confirm="Mark <%= toVerify %> as verified?"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn alt" type="submit">Verify email</button></form><% } %>
       <form method="post" action="/platform/companies/<%= c.id %>/status" data-confirm="<%= c.status === 'suspended' ? 'Reactivate' : 'Suspend' %> <%= c.name %>?"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="status" value="<%= c.status === 'suspended' ? 'active' : 'suspended' %>"><button class="btn <%= c.status === 'suspended' ? 'ok' : 'danger' %>" type="submit"><%= c.status === 'suspended' ? 'Reactivate' : 'Suspend' %></button></form>
     </div>
   </div>

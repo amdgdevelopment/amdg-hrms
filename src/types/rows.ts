@@ -28,6 +28,15 @@ export interface EmailMessage {
   status: string; attempts: number; claimed_at: number; last_error: string | null; created_at: string | null; sent_at: string | null;
 }
 
+export interface AccountToken {
+  id: number; purpose: 'reset' | 'verify'; scope: 'user' | 'platform'; company_id: number; account_id: number; email: string;
+  pw_fingerprint: string; token_hash: string; expires_at: number; used_at: number; created_at: number;
+}
+export interface LoginCode {
+  id: number; admin_id: number; expires_at: number; attempts: number; used_at: number; verified: number; created_at: number;
+}
+export interface CompanyVerification { id: number; company_id: number; email: string; verified_at: string | null; created_at: string | null }
+
 // ---- company database (audit_logs and settings exist in both)
 export interface Setting { key: string; value: string }
 export interface Lookup { id: number; name: string } // departments, designations

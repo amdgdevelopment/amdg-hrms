@@ -49,8 +49,6 @@ router.post('/logout', (req, res) => {
   req.session.destroy(() => res.redirect('/login'));
 });
 
-router.get('/forgot', (req, res) => res.render('forgot', { title: 'Forgot password' }));
-
 router.get('/account/password', A.requireLogin, (req, res) => {
   if (req.support) { flash(req, 'err', 'Not available while managing a company as main administrator.'); return res.redirect('/'); }
   res.render('password', { title: 'Change password', error: null });
@@ -61,10 +59,7 @@ router.post('/account/password', A.requireLogin, (req, res) => {
   const u = get<User>('SELECT * FROM users WHERE id=?', req.user!.id);
   let error = null;
   if (!bcrypt.compareSync(String(current || ''), u!.password_hash)) error = 'Current password is incorrect.';
-  else if (String(np || '').length < 8) error = 'New password must be at least 8 characters.';
-  else if (!/[A-Za-z]/.test(np!) || !/\d/.test(np!)) error = 'New password must contain letters and numbers.';
-  else if (np !== confirm) error = 'The two new passwords do not match.';
-  else if (np === current) error = 'New password must be different from the current one.';
+  else error = A.newPasswordError(np, confirm) || (np === current ? 'New password must be different from the current one.' : null);
   if (error) return res.render('password', { title: 'Change password', error });
   run('UPDATE users SET password_hash=?, must_change=0 WHERE id=?', bcrypt.hashSync(np!, 10), req.user!.id);
   A.dropSessions(req.user!.id, req.sessionID); // other devices must sign in again

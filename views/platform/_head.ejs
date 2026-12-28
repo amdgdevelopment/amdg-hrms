@@ -22,7 +22,7 @@
   <img src="/static/img/logo-emblem.png" alt="" width="32" height="32">
   <b><%= platformName %> · Main administrator</b>
   <nav aria-label="Main">
-    <% [['/platform', 'Companies'], ['/platform/plans', 'Plans'], ['/platform/email', 'Email'], ['/platform/database', 'Database'], ['/platform/activity', 'Activity'], ['/platform/password', 'Password']].forEach(([href, label]) => { %>
+    <% [['/platform', 'Companies'], ['/platform/plans', 'Plans'], ['/platform/email', 'Email'], ['/platform/database', 'Database'], ['/platform/activity', 'Activity'], ['/platform/admins', 'Administrators'], ['/platform/password', 'Password']].forEach(([href, label]) => { %>
       <a href="<%= href %>"<%- on(href) ? ' class="on" aria-current="page"' : '' %>><%= label %></a>
     <% }) %>
   </nav>

@@ -3,6 +3,7 @@ import { Router } from 'express';
 const router = Router();
 import * as saas from '../saas';
 import * as mailer from '../mailer';
+import * as verification from '../verification';
 import * as tenant from '../tenant';
 import { get } from '../db';
 import startSession from '../startSession';
@@ -33,7 +34,13 @@ router.post('/register', (req, res) => {
   recent.set(req.ip, [...hits, Date.now()]);
   return tenant.runAs(company, () => {
     const user = get<User>("SELECT * FROM users WHERE role='admin' ORDER BY id LIMIT 1");
-    mailer.send({ to: company.contact_email, subject: `Welcome to ${company.name}'s HR portal`, text: `Hello ${company.contact_name},\n\n${company.name} is registered. Your free trial runs for ${saas.TRIAL_DAYS} days.\n\nCompany code: ${company.slug} (your staff need it to sign in)\nLogin: ${company.contact_email}\n\n${mailer.signInLine(company)}\n` });
+    const subject = `Welcome to ${company.name}'s HR portal`;
+    const text = `Hello ${company.contact_name},\n\n${company.name} is registered. Your free trial runs for ${saas.TRIAL_DAYS} days.\n\nCompany code: ${company.slug} (your staff need it to sign in)\nLogin: ${company.contact_email}\n\n${mailer.signInLine(company)}\n`;
+    // With links available, the address must be verified before staff can be added.
+    if (mailer.linksEnabled()) {
+      verification.markPending(company.id, company.contact_email!);
+      verification.sendLink(company.id, company.contact_email!, subject, text);
+    } else mailer.send({ to: company.contact_email, subject, text });
     const welcome: Flash = { type: 'ok', msg: `Welcome! Your company code is "${company.slug}". Start with Settings (office time and location), then add your staff.` };
     return startSession(req, res, company, user!, (msg) => page(res, f, [msg], 500), welcome);
   });

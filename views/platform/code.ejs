@@ -1,0 +1,22 @@
+<%- include('_head') %>
+<div class="auth">
+  <%- include('../partials/auth-side') %>
+  <div class="auth-card">
+    <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
+    <h1>Enter your sign-in code</h1>
+    <p class="sub" id="code-hint">We emailed a 6-digit code to <%= email %>. It works for 1 minute.</p>
+    <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
+    <% if (notice) { %><div class="alert ok" role="status"><%= notice %></div><% } %>
+    <form method="post" action="/platform/login/code">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <div class="field"><label for="code">Code</label><input id="code" class="code-input" aria-describedby="code-hint" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required autofocus></div>
+      <button class="btn block" type="submit">Sign in</button>
+    </form>
+    <form class="mt" method="post" action="/platform/login/code/resend">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <button class="btn alt block" type="submit">Send a new code</button>
+    </form>
+    <p class="center auth-link"><a href="/platform/login">Back to sign in</a></p>
+  </div>
+</div>
+<%- include('_foot') %>

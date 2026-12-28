@@ -1,0 +1,23 @@
+<%- include('_head') %>
+<div class="auth">
+  <%- include('../partials/auth-side') %>
+  <div class="auth-card">
+    <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
+    <h1>Choose a new password</h1>
+    <% if (valid) { %><p class="sub">You will use it the next time you sign in.</p><% } %>
+    <% if (!valid) { %>
+    <div class="alert err" role="alert">This link is no longer valid. It may have expired or already been used.</div>
+    <a class="btn block" href="/platform/forgot">Ask for a new link</a>
+    <% } else { %>
+    <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
+    <form method="post" action="/platform/reset?token=<%= encodeURIComponent(token) %>">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <div class="field"><label for="next">New password</label><input id="next" type="password" name="next" required minlength="8" autocomplete="new-password" aria-describedby="next-hint" autofocus><div class="hint" id="next-hint">At least 8 characters, with letters and numbers.</div></div>
+      <div class="field"><label for="confirm">Confirm new password</label><input id="confirm" type="password" name="confirm" required autocomplete="new-password"></div>
+      <button class="btn block" type="submit">Update password</button>
+    </form>
+    <% } %>
+    <p class="center auth-link"><a href="/platform/login">Back to sign in</a></p>
+  </div>
+</div>
+<%- include('_foot') %>

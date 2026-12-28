@@ -65,6 +65,55 @@
   </div>
 </div>
 
+<%
+  const week = [1, 2, 3, 4, 5, 6, 0];
+  const dayList = (days) => week.filter((d) => days.includes(d)).map((d) => T.DAY_NAMES[d]).join(', ') || 'None';
+  const hours = (s) => T.fmtTime(s.start) + ' – ' + T.fmtTime(s.end);
+  const sc = schedule;
+%>
+<div class="card" id="schedule">
+  <h2>Work schedule <span class="badge <%= sc.current.custom ? 'b-info' : '' %>"><%= sc.current.custom ? 'Custom' : 'Default' %></span></h2>
+  <dl class="kv">
+    <dt>Check-in – check-out</dt><dd><%= hours(sc.current) %></dd>
+    <dt>Work days</dt><dd><%= dayList(sc.current.days) %></dd>
+    <% if (sc.upcoming) { %>
+    <dt>Upcoming change</dt><dd>From <b><%= T.fmtDate(sc.upcoming.effective_from) %></b>: <%= hours(sc.upcoming) %>, <%= dayList(sc.upcoming.days) %> (<%= sc.upcoming.custom ? 'Custom' : 'Default' %>)</dd>
+    <% } %>
+  </dl>
+  <% if (user.role === 'admin') {
+    const saved = sc.saved || {};
+    const customDays = !!saved.working_days;
+    const ticked = customDays ? String(saved.working_days).split(',').map(Number) : sc.defaults.days;
+  %>
+  <h3 class="mt">Change schedule</h3>
+  <form method="post" action="/staff/<%= emp.id %>/schedule">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <div class="form-grid cols-3">
+      <div class="field"><label for="sch-from">Effective from</label><input id="sch-from" type="date" name="effective_from" value="<%= sc.today %>" min="<%= sc.today %>" required></div>
+      <div class="field"><label for="sch-start">Check-in time</label><input id="sch-start" type="time" name="start_time" value="<%= saved.start_time || '' %>" aria-describedby="sch-times-hint"></div>
+      <div class="field"><label for="sch-end">Check-out time</label><input id="sch-end" type="time" name="end_time" value="<%= saved.end_time || '' %>" aria-describedby="sch-times-hint"></div>
+    </div>
+    <p class="mute" id="sch-times-hint">Leave both times empty to use the default hours (<%= hours(sc.defaults) %>).</p>
+    <fieldset class="field" data-days-mode>
+      <legend>Work days</legend>
+      <div class="row">
+        <label class="inline-check"><input type="radio" name="days_mode" value="default" <%= customDays ? '' : 'checked' %>> Default (<%= dayList(sc.defaults.days) %>)</label>
+        <label class="inline-check"><input type="radio" name="days_mode" value="custom" <%= customDays ? 'checked' : '' %>> Custom</label>
+      </div>
+      <div class="row days" role="group" aria-label="Custom work days">
+        <% week.forEach((d) => { %><label class="inline-check"><input type="checkbox" name="working_days" value="<%= d %>" <%= ticked.includes(d) ? 'checked' : '' %>> <%= T.DAY_NAMES[d] %></label><% }) %>
+      </div>
+      <div class="hint">The day boxes apply only when Custom is selected.</div>
+    </fieldset>
+    <p class="mute" id="sch-save-hint">Saving again with the same effective date replaces that change. A later upcoming change still takes over on its own date. Reset returns to the organisation default from the effective date.</p>
+    <div class="row">
+      <button class="btn" type="submit" aria-describedby="sch-save-hint">Save schedule</button>
+      <button class="btn alt" type="submit" name="reset" value="1" aria-describedby="sch-save-hint">Reset to default</button>
+    </div>
+  </form>
+  <% } %>
+</div>
+
 <div class="card flat">
   <div class="row between" style="padding:1rem 1rem 0">
     <h2>Attendance – <%= T.monthLabel(ym) %></h2>

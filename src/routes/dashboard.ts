@@ -4,6 +4,7 @@ import { get, all } from '../db';
 import T from '../time';
 import * as att from '../attendanceStatus';
 import * as leave from '../leaveCalc';
+import * as schedule from '../schedule';
 import * as qr from '../qr';
 import * as locations from '../locations';
 import type { Announcement, Attendance, CalendarEvent, Count, Id, LeaveApplication } from '../types/rows';
@@ -19,6 +20,8 @@ router.get('/', (req, res) => {
     const dates = T.monthDates(ym).filter((d) => d <= today);
     const m = att.matrix([u.employee_id], dates).get(u.employee_id)!;
     data.todayAtt = a;
+    const sch = schedule.scheduleFor(u.employee_id, today);
+    data.todayShift = { start: sch.start, end: sch.end, custom: sch.custom, weeklyOff: !schedule.worksOn(sch, today), holiday: schedule.holidays([u.employee_id], today, today)(u.employee_id, today) };
     data.monthTotals = att.totals(m);
     data.balances = leave.balanceRows(u.employee_id, T.thisYear());
     data.myLeaves = all<LeaveApplication & { type_name: string }>(
@@ -37,7 +40,11 @@ router.get('/', (req, res) => {
       if (cell.att && cell.att.check_in && !cell.att.check_out) c.notOut++;
     }
     data.counts = c;
-    data.isOffDay = !leave.isWorkingDay(today);
+    // Attendance is not expected when nobody tracked is due today: each is on a holiday or a weekly off.
+    // With nobody tracked yet, the organisation's own calendar decides.
+    const who = staff.length ? staff : [0];
+    const sch = schedule.load(who), holiday = schedule.holidays(who, today, today);
+    data.isOffDay = !who.some((id) => !holiday(id, today) && schedule.worksOn(sch(id, today), today));
     data.pendingLeaves = get<Count>(
       `SELECT COUNT(*) c FROM leave_applications WHERE status IN ('pending','ad_approved')`)!.c;
     if (u.role === 'director' || u.role === 'asst_director') {

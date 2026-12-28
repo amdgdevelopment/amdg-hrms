@@ -1,6 +1,6 @@
 // Companies, plans and subscriptions.
 import * as tenant from './tenant';
-import { get, all, run, initCompanyData, createEmployeeWithUser } from './db';
+import { get, all, run, tx, initCompanyData, createEmployeeWithUser } from './db';
 import T from './time';
 import type { Company, Count, Payment, Plan } from './types/rows';
 import type { Form } from './types/express';
@@ -106,9 +106,13 @@ function sendRenewalReminders() {
   for (const c of inPlatform(() => all<Company>("SELECT * FROM companies WHERE status='active'"))) {
     const end = endsOn(c);
     if (!end || end < today || end > soon || c.reminded_for === end || !c.contact_email) continue;
-    mailer.send({ to: c.contact_email, subject: `${c.name}: subscription ends on ${T.fmtDate(end)}`, text: `Hello ${c.contact_name || ''},\n\nThe subscription for ${c.name} ends on ${T.fmtDate(end)}. Please renew it to keep your staff's access.\n\n${mailer.signInLine(c)}\n` });
-    inPlatform(() => run('UPDATE companies SET reminded_for=? WHERE id=?', end, c.id));
-    n++;
+    // Claimed and queued together, so overlapping runs send one email.
+    const claimed = inPlatform(() => tx(() => {
+      if (!Number(run('UPDATE companies SET reminded_for=? WHERE id=? AND (reminded_for IS NULL OR reminded_for<>?)', end, c.id, end).changes)) return false;
+      mailer.send({ to: c.contact_email, subject: `${c.name}: subscription ends on ${T.fmtDate(end)}`, text: `Hello ${c.contact_name || ''},\n\nThe subscription for ${c.name} ends on ${T.fmtDate(end)}. Please renew it to keep your staff's access.\n\n${mailer.signInLine(c)}\n` });
+      return true;
+    }));
+    if (claimed) n++;
   }
   return n;
 }

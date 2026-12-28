@@ -1,0 +1,44 @@
+<%- include('partials/head') %>
+<% if (user) { %>
+<div class="card narrow">
+<% } else { %>
+<div class="auth">
+  <%- include('partials/auth-side') %>
+  <div class="auth-card">
+    <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
+<% } %>
+    <h1 class="<%= user ? 'section' : '' %>">Verify your email</h1>
+    <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
+    <% if (done) { %>
+    <div class="alert ok" role="status">Your email address is verified.</div>
+    <a class="btn block" href="<%= user ? '/' : '/login' %>"><%= user ? 'Continue' : 'Sign in' %></a>
+    <% } else if (valid) { %>
+    <p>Press the button to confirm your email address.</p>
+    <form method="post" action="/verify-email?token=<%= encodeURIComponent(token) %>">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <button class="btn block" type="submit">Verify my email</button>
+    </form>
+    <% } else if (dead) { %>
+    <div class="alert err" role="alert">This link is no longer valid.<% if (!user) { %> Sign in to ask for a new one.<% } %></div>
+    <% if (!user) { %><a class="btn block" href="/login">Sign in</a><% } %>
+    <% } %>
+    <% if (canManage && !done) { %>
+    <div class="<%= valid ? 'auth-alt' : '' %>">
+      <p>Waiting for verification: <b><%= email %></b><br><span class="mute">Staff can't be added until it is verified. The link works for 24 hours.</span></p>
+      <form method="post" action="/verify-email/resend">
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <button class="btn alt" type="submit">Send again</button>
+      </form>
+    </div>
+    <form class="auth-alt" method="post" action="/verify-email/change">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <h2>Wrong address?</h2>
+      <p class="mute">You will sign in with the new address from then on.</p>
+      <div class="field"><label for="email">New email address</label><input id="email" type="email" name="email" required autocomplete="email"></div>
+      <div class="field"><label for="password">Your password</label><input id="password" type="password" name="password" required autocomplete="current-password"></div>
+      <button class="btn" type="submit">Change address</button>
+    </form>
+    <% } %>
+<% if (!user) { %>  </div>
+<% } %></div>
+<%- include('partials/foot') %>

@@ -15,6 +15,8 @@ import * as auth from './auth';
 import * as notify from './notify';
 import platformRoutes from './routes/platform';
 import registerRoutes from './routes/register';
+import recoveryRoutes, { platformRecovery } from './routes/recovery';
+import * as verification from './verification';
 import authRoutes from './routes/auth';
 import billingRoutes from './routes/billing';
 import dashboardRoutes from './routes/dashboard';
@@ -28,6 +30,7 @@ import reportsRoutes from './routes/reports';
 import settingsRoutes from './routes/settings';
 import idcardRoutes from './routes/idcard';
 import filesRoutes from './routes/files';
+import cronRoutes from './routes/cron';
 
 const app = express();
 app.set('view engine', 'ejs');
@@ -57,6 +60,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use('/static', express.static(path.join(ROOT, 'public'), { maxAge: 0, etag: true }));
 
 app.get('/favicon.ico', (req, res) => res.sendFile(path.join(ROOT, 'public', 'img', 'favicon.ico'), { maxAge: '1d' }));
+app.use(cronRoutes); // before sessions: a scheduler has none
 app.use(session({
   name: 'hr.sid',
   secret: secret(),
@@ -84,6 +88,8 @@ app.use((req, res, next) => {
   res.locals.unread = req.user ? notify.unreadCount(req.user.id) : 0;
   res.locals.subscription = req.company ? { state: saas.state(req.company), ends: saas.endsOn(req.company) } : null;
   res.locals.title = '';
+  // Address a self-registered company still has to verify (see verification.ts), else null. Support mode is exempt.
+  res.locals.unverified = req.company && req.user && !req.support ? verification.unverified(req.company.id)?.email || null : null;
   res.locals.punchText = (ps?: Punch[]) => (ps || []).map((p) => `${p.in_time ? T.fmtTime(p.in_time) : '?'}–${p.out_time ? T.fmtTime(p.out_time) : 'in office'}`).join(', ');
   // Colour class for a status label
   res.locals.badge = (s: unknown) => (({
@@ -102,9 +108,11 @@ app.get('/healthz', (req, res) => {
   catch { res.status(503).json({ ok: false }); }
 });
 
+app.use('/platform', platformRecovery); // before the main administrator's sign-in gate
 app.use('/platform', platformRoutes);
 app.use(registerRoutes);
 app.use(authRoutes);
+app.use(recoveryRoutes);
 // Public homepage. Signed-in users fall through to their dashboard.
 app.get('/', (req, res, next) => (req.user ? next() : res.render('home', {
   title: 'Home', days: saas.TRIAL_DAYS, plans: saas.plans().filter((p) => p.active), salesEmail: process.env.SALES_EMAIL || '',

@@ -72,7 +72,7 @@ async function inspect(config: TargetConfig): Promise<Inspection> {
 
 // ---- the tables, read from the schema files so that a new table is copied too
 interface Table { name: string; hasId: boolean; selfRefs: string[] }
-const SKIP = new Set(['sessions']); // everyone signs in again on the new database
+const SKIP = new Set(['sessions', 'account_tokens', 'platform_login_codes']); // everyone signs in again on the new database, and asks for new email links
 function tablesOf(key: string): Table[] {
   return [...pgSchema(key).matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\r?\n\);/g)].map((m) => {
     const name = m[1]!, body = m[2]!;

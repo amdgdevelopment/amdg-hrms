@@ -44,7 +44,17 @@ Set `ALLOW_SIGNUP=0` to close public registration; the main administrator then a
 
 ### Main administrator
 
-Change the password at first sign-in. Open a company to suspend or reactivate it, change its plan or dates, record a
+Change the password at first sign-in.
+
+- **Sign-in code.** While email is set up, the password is followed by a 6-digit code sent to the administrator's
+  address: valid 1 minute, one use, 5 tries, at most one a minute and 5 unused codes an hour. If the code cannot be
+  sent, nobody is signed in. To get back in when email is broken, set `PLATFORM_2FA=0` on the server and restart.
+- **Own email address** (*Password* page): needs the current password and takes effect only when the link sent to the
+  new address (valid 1 hour) is confirmed. The old address is told, and other sessions are signed out.
+- **Other main administrators** (*Administrators*): add, reset a password, disable or enable. A disabled account is
+  signed out and can neither sign in nor reset its password. You cannot disable yourself.
+
+Open a company to suspend or reactivate it, change its plan or dates, record a
 payment, or add and reset its administrators. **Support access** lets you manage that company's staff, settings and
 location as its administrator; the company's audit log records your email.
 
@@ -67,13 +77,65 @@ paid-until date.
 1. On the Google account that will send mail, turn on **2-Step Verification**.
 2. *Google Account → Security → App passwords*: create one.
 3. In `.env` set `SMTP_USER` (the Gmail address), `SMTP_PASS` (the app password) and `APP_URL` (the portal's public
-   address, used for links in emails). Restart.
+   address, used for links in emails). Restart. Password reset and email verification links need all three; the
+   server warns at start-up when `APP_URL` is missing.
 4. Check with *Platform → Email → send a test*.
 
 Mail covers new accounts and password resets, the portal's notifications, sign-up, payments, suspension and renewal
-reminders (3 days before the end date). Messages are queued and retried up to 5 times. Each company can switch
+reminders (3 days before the end date). Every message has a themed HTML form (`src/emailTemplate.ts`)
+with the plain text beside it. Messages are queued and retried up to 5 times. Each company can switch
 notification emails off in its Settings. Gmail limits how many messages an account can send per day, so use a
 dedicated mail service once you have many companies.
+
+### Forgotten passwords and email verification
+
+- **Forgot password** (`/forgot`, and `/platform/forgot` for the main administrator) emails a link that works once,
+  for 30 minutes. The reply is the same whether or not the account exists. An account needs an email address;
+  without one, or without email set up, an administrator resets the password as before.
+- A company that registers itself must **verify its email address** (link valid 24 hours) before it can add staff.
+  It can sign in and set up Settings meanwhile, send the link again or correct the address. The main administrator
+  can verify a company by hand. Companies added by the main administrator, and those registered while email links
+  were unavailable, need no verification.
+- Links are sent at once and are never stored; only a hash is kept. A link that fails to send is not retried: ask
+  for a new one. At most one a minute and three an hour per account.
+
+## Notifications and reminders
+
+Shown in the portal, and emailed when email is set up and the company's Settings allow it.
+
+| When | Who |
+|---|---|
+| Leave applied | approvers, administrators, and the applicant (confirmation) |
+| Leave decided, or cancelled by Administration | the applicant |
+| First check-in of a day is late | that person, at once |
+| Attendance not marked 30 minutes after their start + grace | that person |
+| Missed check-out | that person, the next morning |
+| Not-marked and late staff | administrators, one list a day, once everyone expected that day is due |
+| Holiday | everyone it applies to, the day before |
+
+Times and work days are each person's own (see Work schedules); a holiday notice goes out from that person's start
+time. Attendance reminders are not sent on weekly offs, nor on a person's holiday (company-wide, or their own department's),
+nor to people on approved leave (so a check-out missed on the last day before a day off is not chased). Half-day leave:
+with the first half off there is no late or not-marked notice that day; with the second half off the morning is worked,
+so both are sent. A half day does not stop the missed check-out notice, neither the next morning for that day (a
+check-in without a check-out is still an incomplete record) nor on it for the day before. Each is sent once; after downtime only the current day's (and
+yesterday's missed check-outs) are sent. An always-on server sends timed reminders itself; on Vercel they need the
+scheduled job below (the leave and late check-in notifications work without it).
+
+### Timed reminders on Vercel
+
+`.github/workflows/reminders.yml` calls `POST /cron/tick` every 10 minutes. That runs the attendance and holiday
+reminders and the renewal notices, and sends queued email.
+
+1. Make a long random secret: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+2. Vercel → project → **Settings → Environment Variables**: add `CRON_SECRET` with that value, then redeploy.
+3. GitHub → repository → **Settings → Secrets and variables → Actions**: add the secret `CRON_SECRET`, same value.
+4. **Actions → Reminders → Run workflow** to check it. A green run means the portal accepted the call.
+
+Without the GitHub secret the workflow does nothing. The address in the workflow is `https://amdg-hrms.vercel.app`;
+change it for another deployment. Limits: GitHub may start runs late or skip some, so a reminder can arrive late or,
+after a long gap, not at all; scheduled workflows are switched off after 60 days without repository activity (turn
+them on again in **Actions**); times in the schedule are UTC, reminder times use `TZ_NAME`.
 
 ## Daily attendance
 
@@ -102,6 +164,30 @@ address search, so the Administrator's browser contacts those services (light, o
 switch to a paid tile provider). Leaflet (BSD licence) is bundled in `public/vendor/leaflet`.
 
 Optional: *Settings → Office network check* limits marking to the office Wi-Fi (prefixes such as `192.168.1.`).
+
+## Work schedules
+
+Each person can have their own check-in time, check-out time and weekly work days, set by the company administrator
+on the profile (*Staff → open the person → Work schedule*). Others who can open the profile see them read-only.
+
+- A change starts on its **effective date** (today or later) and lasts until the next one. Saving the same date again
+  replaces it. **Reset to default** returns to the organisation default from that date.
+- Anything left unset follows *Settings* (office start, office end, working days).
+- Late / early flags, weekly offs, leave day counts, the dashboard and the reminders use the person's schedule.
+  A change starting today recalculates today's flags; past flags and leave days already stored are not recalculated.
+- Approved leave that spans a weekly off or a holiday shows **W** or **H** on those days, not **L**. This also
+  changes how past months appear in the register and reports.
+- A department's holiday applies to that department only: in the register, reports, dashboard, reminders and leave
+  day counts. Day counts already saved on applications are never recalculated.
+
+Limits: one start and end time per person (not per weekday); grace period and half-day hours are the same for
+everyone; no overnight shifts, backdating or bulk editing; an upcoming change can be replaced but not deleted.
+
+## Employee ID
+
+Generated as `<prefix>-0001`. The company administrator can change it on the staff edit form (1-20 letters, numbers,
+`.`, `_`, `-`; unique in the company whatever the letter case). It also signs the person in. After a change, print the
+ID card again. The Google Sheet matches rows by date and ID, so a check-out or resend after a change adds a new row.
 
 ## Connect the Google Sheet
 
@@ -146,9 +232,8 @@ The same code runs on Vercel with a hosted Postgres instead of the local files:
    `SMTP_USER`, `SMTP_PASS`, `APP_URL`, `TZ_NAME`.
 4. Deploy. The first start creates the tables and the main administrator.
 
-Uploads are stored in the database and limited to 4 MB. Vercel has no always-running process, so renewal reminders
-and timed retries do not run there: queued email goes out when the next message is sent. Use an always-on server if
-you need reminders.
+Uploads are stored in the database and limited to 4 MB. Vercel has no always-running process: set up
+*Timed reminders on Vercel* (above) for reminders and retries of queued email.
 
 ## Roles inside a company (Designation is just a job title)
 
@@ -175,7 +260,6 @@ Leave workflow is switchable in *Settings*: Assistant Director → Director (def
 ## Not included yet
 
 - Online payments.
-- Email address verification at sign-up, and self-service password reset (an administrator resets passwords).
 - More than one office location per company.
 - Moving data from an older single-company install.
 

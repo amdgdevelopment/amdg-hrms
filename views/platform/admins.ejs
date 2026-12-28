@@ -1,0 +1,23 @@
+<%- include('_head') %>
+<div class="card">
+  <h2>Main administrators</h2>
+  <p class="mute">A disabled account is signed out and cannot sign in or reset its password. You cannot disable yourself.</p>
+  <div class="tbl-wrap"><table><tr><th>Name</th><th>Email</th><th>Status</th><th>Actions</th></tr>
+    <% admins.forEach((a) => { const on = !a.disabled_at; %><tr><td><%= a.name %><%= a.id === me ? ' (you)' : '' %><br><small>Added <%= T.fmtDate(String(a.created_at).slice(0, 10)) %></small></td><td><%= a.email %></td>
+      <td><span class="badge <%= on ? 'b-ok' : 'b-err' %>"><%= on ? 'active' : 'disabled' %></span><% if (on && a.must_change) { %> <span class="badge b-warn">temporary password</span><% } %></td>
+      <td><% if (a.id !== me) { %><div class="row">
+        <% if (on) { %><form method="post" action="/platform/admins/<%= a.id %>/reset" data-confirm="Reset the password for <%= a.name %>?"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn sm alt" type="submit">Reset password</button></form><% } %>
+        <form method="post" action="/platform/admins/<%= a.id %>/status" data-confirm="<%= on ? 'Disable' : 'Enable' %> <%= a.name %>?"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="status" value="<%= on ? 'disabled' : 'active' %>"><button class="btn sm <%= on ? 'danger' : 'ok' %>" type="submit"><%= on ? 'Disable' : 'Enable' %></button></form>
+      </div><% } %></td></tr><% }) %>
+  </table></div>
+</div>
+<div class="card">
+  <h2>Add administrator</h2>
+  <p class="mute">A temporary password is shown once and emailed to them when email is set up. They must change it at first sign-in.</p>
+  <form class="filters mb0" method="post" action="/platform/admins">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <div class="grow"><label for="admin-name">Name</label><input id="admin-name" name="name" required maxlength="100"></div><div class="grow"><label for="admin-email">Email</label><input id="admin-email" type="email" name="email" required></div>
+    <button class="btn" type="submit">Add administrator</button>
+  </form>
+</div>
+<%- include('_foot') %>

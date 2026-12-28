@@ -58,9 +58,11 @@ function notifyApprovers(app: Application, title: string) {
   if (app.applicant_role === 'director') { roles.clear(); roles.add('admin'); }
   if (app.applicant_role === 'asst_director') { roles.delete('asst_director'); roles.add('director'); }
   if (app.applicant_role === 'admin') { roles.clear(); roles.add('director'); roles.add('asst_director'); }
+  const told = new Set([app.applicant_user]); // nobody hears twice, and not about their own application
   for (const r of roles) {
-    for (const u of all<Id>("SELECT id FROM users WHERE role=? AND status='active'", r)) if (u.id !== app.applicant_user) notify(u.id, title, body, link);
+    for (const u of all<Id>("SELECT id FROM users WHERE role=? AND status='active'", r)) if (!told.has(u.id)) { told.add(u.id); notify(u.id, title, body, link); }
   }
+  return { told, body, link };
 }
 
 // ------------------------------------------------------------ my leave
@@ -77,7 +79,7 @@ router.get('/leave/apply', (req, res) => {
 router.get('/leave/preview', (req, res) => { // live day-count for the form
   const { from, to, half } = req.query;
   if (!T.isDate(from) || !T.isDate(to) || to < from || T.spanDays(from, to) > 366) return res.json({ days: 0 });
-  res.json({ days: L.leaveDays(from, to, half === 'first' || half === 'second' ? half : null) });
+  res.json({ days: L.leaveDays(req.user!.employee_id, from, to, half === 'first' || half === 'second' ? half : null) });
 });
 
 router.post('/leave/apply', safeUpload(docUpload, 'attachment'), (req, res) => {
@@ -98,7 +100,7 @@ router.post('/leave/apply', safeUpload(docUpload, 'attachment'), (req, res) => {
     if (!type.half_day_allowed) return render(`${type.name} cannot be taken as a half day.`);
     half = b.half_day;
   }
-  const days = L.leaveDays(b.from_date, b.to_date, half);
+  const days = L.leaveDays(req.user!.employee_id, b.from_date, b.to_date, half);
   if (days <= 0) return render('The selected dates are all holidays or non-working days; no leave is needed.');
   const overlap = get(
     `SELECT 1 FROM leave_applications WHERE employee_id=? AND status IN (${ACTIVE.map(() => '?').join(',')}) AND from_date<=? AND to_date>=?`,
@@ -120,7 +122,10 @@ router.post('/leave/apply', safeUpload(docUpload, 'attachment'), (req, res) => {
     return appId;
   });
   const app = get<Application>(`${APP_SQL} WHERE l.id=?`, id)!;
-  notifyApprovers(app, 'New leave application');
+  const { told, body, link } = notifyApprovers(app, 'New leave application');
+  // Administration hears of every application, whether or not it is an approver at this stage.
+  for (const u of all<Id>("SELECT id FROM users WHERE role='admin' AND status='active'")) if (!told.has(u.id)) notify(u.id, 'New leave application', body, link);
+  notify(req.user!.id, 'Leave applied', `${body}. You will be told when it is decided.`, link);
   audit(req, 'leave_apply', 'leave', id, { days, type: type.name });
   flash(req, 'ok', 'Leave application submitted.');
   res.redirect(`/leave/${id}`);

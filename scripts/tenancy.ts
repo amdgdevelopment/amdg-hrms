@@ -9,7 +9,12 @@ import * as dbm from '../src/db';
 import * as tenant from '../src/tenant';
 import * as saas from '../src/saas';
 import * as mailer from '../src/mailer';
+import * as emailTemplate from '../src/emailTemplate';
+import * as reminders from '../src/reminders';
+import T from '../src/time';
 import app from '../src/app';
+import bcrypt from 'bcryptjs';
+import { resetLimits } from '../src/routes/recovery';
 import sharp from 'sharp';
 import fs from 'fs';
 import os from 'os';
@@ -51,15 +56,18 @@ class Client {
     const t = /text|json/.test(type) ? buf.toString('utf8') : '';
     const m = /name="_csrf" value="([a-f0-9]+)"/.exec(t) || /data-csrf="([a-f0-9]+)"/.exec(t);
     if (m) this.csrf = m[1]!;
-    return { status: r.status, loc: r.headers.get('location'), t, type, buf };
+    return { status: r.status, loc: r.headers.get('location'), t, type, buf, headers: r.headers };
   }
   get(p: string) { return this.req('GET', p); }
   post(p: string, b?: Body) { return this.req('POST', p, b || {}); }
   async login(company: string, identifier: string, password: string) { await this.get('/login'); const r = await this.post('/login', { company, identifier, password }); await this.get('/'); return r; }
 }
 
+const realError = console.error;
+
 (async () => {
   const server = app.listen(0);
+  server.keepAliveTimeout = 120000; // synchronous database calls block the loop; a reused socket must not have expired meanwhile
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const C = () => new Client(base);
   const inCo = <T>(slug: string, fn: () => T) => tenant.runAs(saas.companyBySlug(slug), fn);
@@ -79,6 +87,26 @@ class Client {
   r = await beta.post('/register', { ...signup, company: 'Beta Ltd' }); ok(r.status === 422 && /already taken/.test(r.t), 'company codes are unique');
   r = await beta.post('/register', { ...signup, slug: 'No Spaces!' }); ok(r.status === 422, 'bad company code rejected');
   r = await beta.post('/register', { company: 'Beta Ltd', slug: 'beta', name: 'Bina', email: 'bina@beta.test', password: 'Beta@12345' }); ok(r.status === 302, 'second company registered');
+
+  // ---------- a company that signed up itself verifies its email before adding staff
+  const linkIn = (to: string, path: string) => new RegExp(`https://hr\\.example\\.test(${path}\\?token=[\\w-]+)`).exec(mails.filter((m) => m.to === to).pop()?.text || '')?.[1] || '';
+  const outboxClean = () => tenant.platform(() => dbm.all<Cols>('SELECT body FROM email_outbox')).every((m) => !/token=/.test(m.body));
+  ok(!!tenant.platform(() => dbm.get('SELECT 1 FROM company_verification WHERE verified_at IS NULL AND company_id=?', saas.companyBySlug('acme')!.id)), 'public sign-up leaves the company unverified');
+  r = await acme.get('/staff/new'); ok(r.status === 302 && r.loc === '/staff', 'an unverified company gets no add-staff form');
+  r = await acme.post('/staff', { name: 'Early', email: 'early@acme.test', role: 'staff' }); ok(r.status === 422 && /Verify your email/.test(r.t) && !inCo('acme', () => dbm.get("SELECT 1 FROM employees WHERE email='early@acme.test'")), 'and cannot add staff');
+  r = await acme.get('/settings'); ok(r.status === 200, 'but can set up Settings');
+  const verifyPath = linkIn('anil@acme.test', '/verify-email');
+  ok(!!verifyPath && outboxClean(), 'the welcome email carries a verification link that is not kept in the database');
+  ok(!tenant.platform(() => dbm.all('SELECT * FROM account_tokens')).some((t) => JSON.stringify(t).includes(verifyPath.split('=')[1]!)), 'only a hash of the link is stored');
+  const clicker = C(); r = await clicker.get(verifyPath);
+  ok(r.status === 200 && r.headers.get('cache-control') === 'no-store' && r.headers.get('referrer-policy') === 'no-referrer', 'the verification page is not cached and sends no referrer');
+  ok((await acme.get('/staff/new')).status === 302, 'opening the link does not verify by itself');
+  const good = clicker.csrf; clicker.csrf = 'x';
+  r = await clicker.post(verifyPath); ok(r.status === 403, 'verifying needs the CSRF token');
+  clicker.csrf = good;
+  r = await clicker.post(verifyPath); ok(r.status === 200 && /is verified/.test(r.t), 'confirming verifies the address, without signing in');
+  r = await clicker.post(verifyPath); ok(r.status === 400, 'a verification link works once');
+  ok((await acme.get('/staff/new')).status === 200, 'staff can be added once verified');
 
   // ---------- staff, photo, isolation
   await acme.get('/staff/new');
@@ -289,7 +317,7 @@ class Client {
   const secretUrl = 'postgresql://copyuser:S3cretPw-zz@secret-host.example.test/hrcopy?sslmode=require';
   const leaks = (text: string) => /copyuser|S3cretPw|secret-host|hrcopy/.test(text);
   const logs: string[] = [];
-  const realLog = console.log, realError = console.error;
+  const realLog = console.log;
   const capture = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
   console.error = capture;
 
@@ -368,6 +396,563 @@ class Client {
   ok(app2 && app2.added.id > app2.added.max, 'new records get fresh ids');
   fs.rmSync(targetDir, { recursive: true, force: true });
 
+  // ---------- self-service password reset
+  const age = () => tenant.platform(() => dbm.run('UPDATE account_tokens SET created_at=created_at-3600000')); // past the rate limits
+  const hashOf = (slug: string, email: string) => inCo(slug, () => dbm.get<Cols>('SELECT u.password_hash FROM users u JOIN employees e ON e.id=u.employee_id WHERE e.email=?', email)!.password_hash);
+  const anyone = C(); await anyone.get('/forgot');
+  const ask = async (company: string, identifier: string, c = anyone) => {
+    const before = mails.length;
+    const res = await c.post('/forgot', { company, identifier }); await settle();
+    return { ...res, sent: mails.length - before };
+  };
+  const choose = async (path: string, password: string) => { const c = C(); await c.get(path); return c.post(path, { next: password, confirm: password }); };
+  const newLink = async (company: string, identifier: string, to: string) => { age(); resetLimits(); await ask(company, identifier); return linkIn(to, '/reset'); };
+  const saraOld = () => hashOf('acme', 'sara@acme.test');
+  inCo('acme', () => dbm.run('UPDATE users SET must_change=1, password_hash=? WHERE id=?', bcrypt.hashSync('Sara@12345', 4), saraUid));
+  const saraSession = C(); await saraSession.login('acme', 'sara@acme.test', 'Sara@12345');
+  ok((await saraSession.get('/account/password')).status === 200, 'staff member signed in before the reset');
+
+  resetLimits();
+  r = await C().get('/forgot'); ok(r.status === 200 && /action="\/forgot"/.test(r.t), 'the forgot page offers a form');
+  r = await C().get('/platform/forgot'); ok(r.status === 200 && /action="\/platform\/forgot"/.test(r.t), 'also for the main administrator');
+  const real = await ask('acme', 'sara@acme.test');
+  ok(real.status === 200 && real.sent === 1, 'a reset link is emailed');
+  const replies = [await ask('nowhere', 'sara@acme.test'), await ask('acme', 'nobody@acme.test'), await ask('acme', 'sara@acme.test'), await ask('acme', 'CP-1')];
+  inCo('acme', () => dbm.run("UPDATE users SET status='inactive' WHERE id=?", saraUid));
+  age(); replies.push(await ask('acme', 'sara@acme.test'));
+  inCo('acme', () => { dbm.run("UPDATE users SET status='active' WHERE id=?", saraUid); dbm.run('UPDATE employees SET email=NULL, mobile=? WHERE id=?', '9999900000', saraId); });
+  replies.push(await ask('acme', '9999900000'));
+  inCo('acme', () => dbm.run("UPDATE employees SET email='sara@acme.test' WHERE id=?", saraId));
+  ok(replies.every((x) => x.status === 200 && x.t === real.t && x.sent === 0), 'unknown company or person, rate limit, no login, inactive and no email all get the same reply and no mail');
+
+  const resetPath = linkIn('sara@acme.test', '/reset');
+  r = await C().get(resetPath); ok(r.status === 200 && /name="next"/.test(r.t) && r.headers.get('cache-control') === 'no-store' && r.headers.get('referrer-policy') === 'no-referrer', 'the reset page is not cached and sends no referrer');
+  r = await choose(resetPath, 'short'); ok(r.status === 422 && /at least 8/.test(r.t), 'password rules apply');
+  r = await choose(resetPath, 'Sara@12345'); ok(r.status === 422 && /different/.test(r.t), 'the new password must differ');
+  const thief = C(); await thief.get(resetPath); thief.csrf = 'x';
+  r = await thief.post(resetPath, { next: 'Sara@77777', confirm: 'Sara@77777' }); ok(r.status === 403 && bcrypt.compareSync('Sara@12345', saraOld()), 'resetting needs the CSRF token');
+  thief.csrf = 'x';
+  r = await thief.post('/forgot', { company: 'acme', identifier: 'sara@acme.test' }); ok(r.status === 403, 'and so does asking for a link');
+  const platformTry = await C().get(resetPath.replace('/reset', '/platform/reset')); ok(platformTry.status === 400, 'a company link is refused on the main administrator page');
+  r = await choose(resetPath, 'Sara@77777'); ok(r.status === 302 && r.loc === '/login?company=acme', 'the password is changed');
+  ok(inCo('acme', () => dbm.get<Cols>('SELECT must_change c FROM users WHERE id=?', saraUid)!.c) === 0, 'no forced change afterwards');
+  ok((await saraSession.get('/account/password')).loc === '/login', 'older sessions are signed out');
+  const back = C(); r = await back.login('acme', 'sara@acme.test', 'Sara@77777'); ok(r.status === 302 && r.loc === '/', 'the new password signs in');
+  ok((await choose('/reset?token=nonsense', 'Sara@88888')).status === 400 && (await C().get(resetPath)).status === 400, 'a used or made-up link is refused');
+  ok(!!inCo('acme', () => dbm.get("SELECT 1 FROM audit_logs WHERE action='password_reset_self' AND entity_id=?", saraUid)), 'the reset is audited');
+
+  const expired = await newLink('acme', 'sara@acme.test', 'sara@acme.test');
+  tenant.platform(() => dbm.run('UPDATE account_tokens SET expires_at=? WHERE used_at=0', Date.now() - 1));
+  ok(!!expired && (await C().get(expired)).status === 400, 'an expired link is refused');
+  const first = await newLink('acme', 'sara@acme.test', 'sara@acme.test');
+  const second = await newLink('acme', 'sara@acme.test', 'sara@acme.test');
+  ok((await C().get(first)).status === 400 && (await C().get(second)).status === 200, 'a newer link voids the earlier one');
+  inCo('acme', () => dbm.run('UPDATE users SET password_hash=? WHERE id=?', bcrypt.hashSync('Admin@Set123', 4), saraUid));
+  ok((await C().get(second)).status === 400, 'a password set by someone else kills the link');
+  const moved = await newLink('acme', 'sara@acme.test', 'sara@acme.test');
+  inCo('acme', () => dbm.run("UPDATE employees SET email='sara2@acme.test' WHERE id=?", saraId));
+  ok((await C().get(moved)).status === 400, 'so does a changed email address');
+  inCo('acme', () => dbm.run("UPDATE employees SET email='sara@acme.test' WHERE id=?", saraId));
+
+  // the same email address in another company
+  await root.get(`/platform/companies/${saas.companyBySlug('beta')!.id}`);
+  const betaId = saas.companyBySlug('beta')!.id;
+  r = await root.get(`/platform/companies/${betaId}`);
+  r = await root.post(`/platform/companies/${betaId}/verify`); ok(r.status === 302 && !tenant.platform(() => dbm.get('SELECT 1 FROM company_verification WHERE company_id=? AND verified_at IS NULL', betaId)), 'the main administrator can verify a company by hand');
+  const bina = C(); await bina.login('beta', 'bina@beta.test', 'Beta@12345');
+  await bina.get('/staff/new');
+  r = await bina.post('/staff', { name: 'Sara Beta', email: 'sara@acme.test', role: 'staff', password: 'Beta@Sara1' }); ok(r.status === 302, 'the same email can exist in two companies');
+  const acmeHash = saraOld();
+  const acmeSara = C(); await acmeSara.login('acme', 'sara@acme.test', 'Admin@Set123');
+  const betaPath = await newLink('beta', 'sara@acme.test', 'sara@acme.test');
+  r = await choose(betaPath, 'Beta@Sara2'); ok(r.loc === '/login?company=beta' && saraOld() === acmeHash, "a reset in one company leaves the other's password alone");
+  ok((await acmeSara.get('/account/password')).status === 200, 'and its sessions');
+  ok((await C().login('beta', 'sara@acme.test', 'Beta@Sara2')).status === 302, 'the reset applies to the company it was asked for');
+
+  // a suspended company's people may still reset
+  tenant.platform(() => dbm.run("UPDATE companies SET status='suspended' WHERE id=?", betaId));
+  const susp = await newLink('beta', 'bina@beta.test', 'bina@beta.test');
+  ok((await choose(susp, 'Beta@54321')).status === 302, 'a suspended company can still reset passwords');
+  tenant.platform(() => dbm.run("UPDATE companies SET status='active' WHERE id=?", betaId));
+
+  // limits
+  age(); resetLimits();
+  const sentNow = [(await ask('acme', 'sara@acme.test')).sent, (await ask('acme', 'sara@acme.test')).sent];
+  ok(sentNow[0] === 1 && sentNow[1] === 0, 'one link a minute per account');
+  for (let i = 0; i < 3; i++) { tenant.platform(() => dbm.run('UPDATE account_tokens SET created_at=created_at-61000')); sentNow.push((await ask('acme', 'sara@acme.test')).sent); }
+  ok(sentNow.slice(2).join() === '1,1,0', 'and three an hour');
+  age(); resetLimits();
+  for (let i = 0; i < 10; i++) await ask('acme', 'nobody@acme.test');
+  ok((await ask('acme', 'sara@acme.test')).sent === 0, 'ten requests an hour per network address');
+
+  // the mail server fails: the link must still not reach the database
+  age(); resetLimits();
+  const realError2 = console.error; console.error = () => {};
+  mailer.setTransport({ sendMail: async (m) => { throw new Error(`refused: ${String(m.text)}`); } });
+  await ask('acme', 'sara@acme.test');
+  mailer.setTransport({ sendMail: async (m) => { mails.push(m as Mail); } });
+  console.error = realError2;
+  const last = tenant.platform(() => dbm.get<{ body: string; status: string; last_error: string }>('SELECT body,status,last_error FROM email_outbox ORDER BY id DESC LIMIT 1'))!;
+  ok(last.status === 'failed' && last.body === '' && !/token=[\w-]{20}/.test(last.last_error) && outboxClean(), 'a failed send is recorded without the link');
+  await mailer.flush();
+  ok(outboxClean(), 'and no queued message holds a link');
+
+  // ---------- verification: change the address, resend
+  resetLimits();
+  const delta = C(); await delta.get('/register');
+  r = await delta.post('/register', { company: 'Delta Co', slug: 'delta', name: 'Dev', email: 'typo@delta.test', password: 'Delta@12345' }); ok(r.status === 302, 'another company signs up');
+  await settle();
+  const deltaId = saas.companyBySlug('delta')!.id;
+  const oldVerify = linkIn('typo@delta.test', '/verify-email');
+  r = await delta.get('/verify-email'); ok(r.status === 200 && /typo@delta\.test/.test(r.t), 'the administrator sees the address waiting');
+  await delta.post('/verify-email/resend'); r = await delta.get('/verify-email'); ok(/sent recently/.test(r.t), 'resending is rate limited');
+  age(); await delta.post('/verify-email/resend'); await settle();
+  const resent = linkIn('typo@delta.test', '/verify-email');
+  ok(resent !== oldVerify && (await C().get(oldVerify)).status === 400 && (await C().get(resent)).status === 200, 'a resent link voids the old one');
+  r = await delta.get(oldVerify); ok(r.status === 400 && /no longer valid/.test(r.t) && !/Sign in to ask/.test(r.t) && /action="\/verify-email\/resend"/.test(r.t), 'a signed-in administrator is told a dead link is dead');
+  r = await C().get(oldVerify); ok(/no longer valid\. Sign in to ask/.test(r.t) && /href="\/login"/.test(r.t), 'and a signed-out visitor is asked to sign in');
+  const kappa = C(); await kappa.get('/register');
+  await kappa.post('/register', { company: 'Kappa', slug: 'kappa', name: 'Kay', email: 'kay@kappa.test', password: 'Kappa@12345' }); await settle();
+  r = await kappa.get(resent); ok(r.status === 200 && /Verify my email/.test(r.t) && !/action="\/verify-email\/(resend|change)"/.test(r.t), "another company's link does not show your own resend and change forms");
+  r = await delta.get(resent); ok(/Verify my email/.test(r.t) && /action="\/verify-email\/change"/.test(r.t), 'your own link still shows them');
+  const deltaEmp = inCo('delta', () => dbm.get<Cols>('SELECT id FROM employees')!.id);
+  await delta.get(`/staff/${deltaEmp}/edit`);
+  r = await delta.post(`/staff/${deltaEmp}`, { name: 'Dev', email: 'other@delta.test', role: 'admin' }); ok(r.status === 422 && /verification page/.test(r.t), "the contact administrator's email cannot be changed by staff edit while unverified");
+  r = await delta.post('/verify-email/change', { email: 'dev@delta.test', password: 'wrong' }); ok(r.status === 422 && /password is incorrect/.test(r.t) && saas.companyBySlug('delta')!.contact_email === 'typo@delta.test', 'changing the address needs the current password');
+  age(); await delta.post('/verify-email/change', { email: 'dev@delta.test', password: 'Delta@12345' }); await settle();
+  ok(saas.companyBySlug('delta')!.contact_email === 'dev@delta.test' && inCo('delta', () => dbm.get('SELECT 1 FROM employees WHERE email=?', 'dev@delta.test')), 'the contact and administrator email are changed');
+  const changed = linkIn('dev@delta.test', '/verify-email');
+  ok((await C().get(resent)).status === 400 && !!changed, 'the old link is dead and a new one goes to the new address');
+  await root.get(`/platform/companies/${deltaId}`);
+  await root.post(`/platform/companies/${deltaId}/support`, { to: 'staff' });
+  await root.get('/staff/new');
+  r = await root.post('/staff', { name: 'By Support', email: 's@delta.test', role: 'staff' }); ok(r.status === 302, 'support mode may add staff to an unverified company');
+  await root.post('/platform/exit');
+  age(); const viaReset = await newLink('delta', 'dev@delta.test', 'dev@delta.test');
+  await choose(viaReset, 'Delta@54321');
+  ok(!tenant.platform(() => dbm.get('SELECT 1 FROM company_verification WHERE company_id=? AND verified_at IS NULL', deltaId)), 'a password reset by email also verifies that address');
+
+  await root.get('/platform/companies/new');
+  await root.post('/platform/companies', { company: 'Made Ltd', slug: 'made', name: 'Mo', email: 'mo@made.test', password: 'Made@12345' });
+  const noRow = (slug: string) => !!saas.companyBySlug(slug) && !tenant.platform(() => dbm.get('SELECT 1 FROM company_verification WHERE company_id=?', saas.companyBySlug(slug)!.id));
+  ok(noRow('made'), 'a company added by the main administrator needs no verification');
+  const appUrl = process.env.APP_URL; process.env.APP_URL = '';
+  const eps = C(); await eps.get('/register');
+  await eps.post('/register', { company: 'Epsilon', slug: 'epsilon', name: 'Ed', email: 'ed@eps.test', password: 'Eps@123456' });
+  ok(noRow('epsilon') && (await eps.get('/staff/new')).status === 200, 'without APP_URL sign-up needs no verification');
+  r = await C().get('/forgot'); ok(/contact the <b>Administration/.test(r.t), 'and the forgot page points to Administration');
+  process.env.APP_URL = appUrl;
+
+  // ---------- main administrator password reset
+  resetLimits(); age();
+  const po = C(); await po.get('/platform/forgot');
+  const unknown = await po.post('/platform/forgot', { email: 'nobody@platform.test' });
+  const before2 = mails.length;
+  const known = await po.post('/platform/forgot', { email: 'root@platform.test' }); await settle();
+  ok(known.status === 200 && known.t === unknown.t && mails.length === before2 + 1, 'the same reply for any address; only the real one gets a link');
+  const rootPath = linkIn('root@platform.test', '/platform/reset');
+  ok((await C().get(rootPath.replace('/platform', ''))).status === 400, 'a main administrator link is refused on the company page');
+  r = await choose(rootPath, 'Root@Reset123'); ok(r.status === 302 && r.loc === '/platform/login', 'main administrator password reset');
+  ok((await root.get('/platform')).loc === '/platform/login', 'their sessions are signed out');
+  const root3 = C(); await root3.get('/platform/login');
+  ok((await root3.post('/platform/login', { email: 'root@platform.test', password: 'Root@Reset123' })).status === 302, 'and the new password works');
+  ok((await C().get(rootPath)).status === 400, 'the link works once');
+  ok(!!tenant.platform(() => dbm.get("SELECT 1 FROM audit_logs WHERE action='platform_password_reset'")), 'and the reset is audited');
+
+  // ---------- leave and attendance notifications (the job takes the time as an argument)
+  const person = (name: string, role: 'admin' | 'director' | 'staff', email: string, doj = '2020-01-01') =>
+    dbm.createEmployeeWithUser({ name, email, role, password: 'Pass@12345', doj, mustChange: 0 });
+  const newCo = (slug: string, paid: string) => {
+    const co = saas.createCompany({ company: slug, slug, name: 'Boss', email: `boss@${slug}.test`, password: 'Pass@12345' });
+    tenant.platform(() => dbm.run('UPDATE companies SET paid_until=? WHERE id=?', paid, co.id));
+    inCo(slug, () => { dbm.run('UPDATE employees SET track_attendance=0'); dbm.setSetting('office_start', '10:00'); dbm.setSetting('office_end', '18:00'); dbm.setSetting('grace_minutes', '15'); dbm.setSetting('working_days', '1,2,3,4,5'); });
+    return co;
+  };
+  newCo('zeta', '2099-12-31'); newCo('eta', '2099-12-31'); newCo('theta', '2029-01-01');
+  const uid = (slug: string, email: string) => inCo(slug, () => dbm.get<Cols>('SELECT u.id FROM users u JOIN employees e ON e.id=u.employee_id WHERE e.email=?', email)!.id);
+  const empOf = (email: string) => inCo('zeta', () => dbm.get<Cols>('SELECT id FROM employees WHERE email=?', email)!.id);
+  inCo('zeta', () => {
+    for (const n of ['amy', 'ben', 'cal', 'dot', 'gone']) person(n, 'staff', `${n}@zeta.test`);
+    person('new', 'staff', 'new@zeta.test', '2030-06-01');
+    person('dir', 'director', 'dir@zeta.test');
+    dbm.run("UPDATE employees SET track_attendance=0 WHERE email='dir@zeta.test'");
+    dbm.run("UPDATE users SET status='inactive' WHERE employee_id=?", empOf('gone@zeta.test'));
+  });
+  inCo('eta', () => person('eve', 'staff', 'eve@eta.test'));
+  inCo('theta', () => person('tom', 'staff', 'tom@theta.test'));
+  const notes = (slug: string, email: string, title: string) => inCo(slug, () => dbm.get<Cols>('SELECT COUNT(*) c FROM notifications WHERE user_id=? AND title LIKE ?', uid(slug, email), title)!.c);
+  const at = (date: string, time: string) => new Date(`${date}T${time}:00+05:30`);
+  const NOT_MARKED = 'Attendance not marked', NO_OUT = 'Check-out missing', DIGEST = 'Attendance today', HOL = 'Holiday tomorrow%';
+  // 2030-03-04 is a Monday. Ben came late, Cal is on leave, Dot came on time but forgot to check out the day before.
+  inCo('zeta', () => {
+    const add = (email: string, date: string, cin: string, cout: string | null, late: number) => dbm.run('INSERT INTO attendance(employee_id,date,check_in,check_out,late) VALUES(?,?,?,?,?)', empOf(email), date, cin, cout, late);
+    add('ben@zeta.test', '2030-03-04', '10:40:00', null, 1);
+    add('dot@zeta.test', '2030-03-04', '09:55:00', null, 0);
+    add('dot@zeta.test', '2030-03-03', '09:55:00', null, 0);
+    add('amy@zeta.test', '2030-03-01', '09:55:00', null, 0); // older: never chased
+    dbm.run("INSERT INTO leave_applications(employee_id,leave_type_id,from_date,to_date,days,reason,status) VALUES(?,1,'2030-03-04','2030-03-05',2,'trip','approved')", empOf('cal@zeta.test'));
+  });
+  await reminders.tick(at('2030-03-04', '09:00'));
+  ok(notes('zeta', 'amy@zeta.test', NOT_MARKED) + notes('zeta', 'dot@zeta.test', NO_OUT) === 0, 'nothing is sent before office start');
+  await reminders.tick(at('2030-03-04', '10:30'));
+  ok(notes('zeta', 'dot@zeta.test', NO_OUT) === 1 && notes('zeta', 'amy@zeta.test', NO_OUT) === 0, "yesterday's missed check-out is chased the next morning, older days are not");
+  ok(notes('zeta', 'amy@zeta.test', NOT_MARKED) === 0, 'no attendance reminder until 30 minutes after the grace period');
+  mails.length = 0;
+  await reminders.tick(at('2030-03-04', '10:45')); await reminders.tick(at('2030-03-04', '10:45')); await reminders.tick(at('2030-03-04', '12:00'));
+  await settle(); await settle();
+  ok(notes('zeta', 'amy@zeta.test', NOT_MARKED) === 1 && notes('zeta', 'dot@zeta.test', NO_OUT) === 1 && mails.filter((m) => m.to === 'amy@zeta.test').length === 1, 'each reminder is sent once however often the job runs, and by email');
+  ok(['ben', 'cal', 'dot', 'gone', 'new'].every((n) => notes('zeta', `${n}@zeta.test`, NOT_MARKED) === 0), 'not to people who marked, are on leave, inactive or have not joined yet');
+  const digest = inCo('zeta', () => dbm.all<Cols>('SELECT body FROM notifications WHERE title=? AND user_id=?', DIGEST, uid('zeta', 'boss@zeta.test')));
+  ok(digest.length === 1 && /Not marked: amy/.test(digest[0]!.body) && /Late: ben/.test(digest[0]!.body) && !/cal|dot|gone|new/.test(digest[0]!.body), 'administrators get one daily list of not-marked and late staff');
+  ok(notes('eta', 'eve@eta.test', NOT_MARKED) === 1 && !inCo('eta', () => dbm.get("SELECT 1 FROM notifications WHERE body LIKE '%amy%'")) && notes('theta', 'tom@theta.test', NOT_MARKED) === 0, 'each company is handled on its own; an expired one is skipped');
+  const total = () => inCo('zeta', () => dbm.get<Cols>('SELECT COUNT(*) c FROM notifications')!.c);
+  let was = total();
+  await reminders.tick(at('2030-03-09', '12:00'));
+  inCo('zeta', () => dbm.run("INSERT INTO calendar_events(title,type,start_date) VALUES('Founders Day','holiday','2030-03-11')"));
+  ok(total() === was, 'no reminders on a weekly off');
+  const dept = inCo('zeta', () => { const id = Number(dbm.run("INSERT INTO departments(name) VALUES('Field')").lastInsertRowid); dbm.run('UPDATE employees SET department_id=? WHERE id=?', id, empOf('ben@zeta.test')); return id; });
+  inCo('zeta', () => dbm.run("INSERT INTO calendar_events(title,type,start_date,department_id) VALUES('Field Day','holiday','2030-03-13',?)", dept));
+  await reminders.tick(at('2030-03-10', '12:00')); await reminders.tick(at('2030-03-10', '12:05'));
+  ok(notes('zeta', 'amy@zeta.test', HOL) === 1 && notes('zeta', 'gone@zeta.test', HOL) === 0, 'everyone active is reminded of a holiday once, the day before');
+  was = total(); await reminders.tick(at('2030-03-11', '12:00'));
+  ok(total() === was, 'no reminders on a holiday');
+  await reminders.tick(at('2030-03-12', '10:00'));
+  ok(notes('zeta', 'ben@zeta.test', HOL) === 2 && notes('zeta', 'amy@zeta.test', HOL) === 1, "a department holiday reminds that department only");
+  was = total(); await reminders.tick(at('2030-03-15', '19:00'));
+  ok(total() > was && notes('zeta', 'amy@zeta.test', NOT_MARKED) === 1, 'no "not marked" reminder after office hours, and no backlog of missed days');
+
+  // department holidays and half-day leave are decided per person
+  newCo('iota', '2099-12-31');
+  const iota = (n: string) => `${n}@iota.test`;
+  const today = T.today();
+  inCo('iota', () => {
+    dbm.setSetting('working_days', '0,1,2,3,4,5,6');
+    for (const n of ['ops', 'other', 'first', 'firstlate', 'second']) person(n, 'staff', iota(n));
+    const emp = (n: string) => dbm.get<Cols>('SELECT id FROM employees WHERE email=?', iota(n))!.id;
+    const opsDept = Number(dbm.run("INSERT INTO departments(name) VALUES('Ops')").lastInsertRowid);
+    dbm.run('UPDATE employees SET department_id=? WHERE id=?', opsDept, emp('ops'));
+    for (const d of ['2031-03-04', today]) dbm.run("INSERT INTO calendar_events(title,type,start_date,department_id) VALUES('Ops Day','holiday',?,?)", d, opsDept);
+    const att = (n: string, date: string, late = 0) => dbm.run('INSERT INTO attendance(employee_id,date,check_in,check_out,late) VALUES(?,?,?,?,?)', emp(n), date, late ? '10:40:00' : '09:55:00', null, late);
+    for (const n of ['ops', 'other', 'first']) att(n, '2031-03-03');
+    att('firstlate', '2031-03-05', 1); att('second', '2031-03-04');
+    const half = (n: string, date: string, h: string) => dbm.run("INSERT INTO leave_applications(employee_id,leave_type_id,from_date,to_date,half_day,days,reason,status) VALUES(?,1,?,?,?,0.5,'half','approved')", emp(n), date, date, h);
+    for (const d of ['2031-03-05', today]) { half('first', d, 'first'); half('firstlate', d, 'first'); half('second', d, 'second'); }
+  });
+  const got = (n: string, title: string) => notes('iota', iota(n), title);
+  const digestOn = (date: string) => inCo('iota', () => dbm.get<Cols>('SELECT body FROM notifications WHERE title=? AND link=? AND user_id=?', DIGEST, `/attendance?date=${date}`, uid('iota', 'boss@iota.test'))?.body || '');
+  await reminders.tick(at('2031-03-04', '10:45'));
+  ok(got('other', NOT_MARKED) === 1 && got('ops', NOT_MARKED) === 0, "one department's holiday does not silence the others");
+  ok(got('other', NO_OUT) === 1 && got('ops', NO_OUT) === 0, 'nor their missed check-outs, while the department on holiday is left alone');
+  ok(/other/.test(digestOn('2031-03-04')) && !/\bops\b/.test(digestOn('2031-03-04')), 'and the daily list leaves out only those on holiday');
+  await reminders.tick(at('2031-03-05', '10:45'));
+  ok(got('second', NOT_MARKED) === 1 && got('first', NOT_MARKED) === 1, 'second-half leave is still reminded in the morning, first-half leave is not');
+  ok(/second/.test(digestOn('2031-03-05')) && !/first/.test(digestOn('2031-03-05')), 'the daily list has no not-marked or late entry for first-half leave');
+  ok(got('second', NO_OUT) === 1, "half-day leave today does not stop yesterday's check-out notice");
+  const lateOf = (n: string) => { inCo('iota', () => reminders.lateCheckIn(uid('iota', iota(n)), dbm.get<Cols>('SELECT id FROM employees WHERE email=?', iota(n))!.id, '11:00:00')); return got(n, 'Late check-in'); };
+  ok(lateOf('other') === 1 && lateOf('ops') === 0, "a late check-in is noticed unless it is that person's holiday");
+  ok(lateOf('second') === 1 && lateOf('first') === 0, 'and unless the morning is on leave');
+
+  // applying for leave
+  const amy = C(); await amy.login('zeta', 'amy@zeta.test', 'Pass@12345');
+  await amy.get('/leave/apply');
+  const nextMonday = T.addDays(T.today(), 7 + ((8 - T.dow(T.today())) % 7));
+  r = await amy.post('/leave/apply', { leave_type_id: '1', from_date: nextMonday, to_date: nextMonday, reason: 'Family' });
+  ok(r.status === 302 && notes('zeta', 'amy@zeta.test', 'Leave applied') === 1 && notes('zeta', 'amy@zeta.test', 'New leave application') === 0, 'the applicant gets a confirmation');
+  ok(notes('zeta', 'boss@zeta.test', 'New leave application') === 1 && notes('zeta', 'dir@zeta.test', 'New leave application') === 1, 'approvers and administrators are each told once');
+
+  // late check-in: the first one of the day only
+  inCo('zeta', () => { dbm.setSetting('office_start', '00:00'); dbm.setSetting('grace_minutes', '0'); dbm.setSetting('working_days', '0,1,2,3,4,5,6'); dbm.setSetting('location_check', '0'); dbm.setSetting('min_checkout_minutes', '0.0001'); });
+  const nowT = T.nowTime; T.nowTime = () => '11:00:00';
+  inCo('zeta', () => qr.startSession('both', 1));
+  const punch = () => amy.get('/a/zeta.' + inCo('zeta', () => qr.currentToken(qr.activeSession()!).token));
+  r = await punch(); ok(/Checked in \(late\)/.test(r.t) && notes('zeta', 'amy@zeta.test', 'Late check-in') === 1, 'a late first check-in is told to that person at once');
+  T.nowTime = () => '12:00:00'; await punch(); T.nowTime = () => '13:00:00'; r = await punch(); T.nowTime = nowT;
+  ok(/Checked in/.test(r.t) && notes('zeta', 'amy@zeta.test', 'Late check-in') === 1 && notes('zeta', 'boss@zeta.test', 'Late check-in') === 0, 'not for later check-ins, and not to administrators');
+  await settle();
+
+  // ---------- reminders and holiday notices follow each person's own schedule
+  newCo('lambda', '2099-12-31');
+  const lam = (n: string) => `${n}@lambda.test`;
+  const lamId = (n: string) => inCo('lambda', () => dbm.get<Cols>('SELECT id FROM employees WHERE email=?', lam(n))!.id);
+  inCo('lambda', () => {
+    for (const n of ['early', 'usual', 'noon']) person(n, 'staff', lam(n));
+    const set = (n: string, start: string, end: string, days: string) => dbm.run('INSERT INTO employee_schedules(employee_id,effective_from,start_time,end_time,working_days) VALUES(?,?,?,?,?)', lamId(n), '2030-01-01', start, end, days);
+    set('early', '08:00', '16:00', '1,2,3,4,5,6'); set('noon', '14:00', '22:00', '1,2,3,4,5');
+  });
+  const lamGot = (n: string, title: string) => notes('lambda', lam(n), title);
+  const lamList = () => inCo('lambda', () => dbm.all<Cols>('SELECT body FROM notifications WHERE title=? AND link=? AND user_id=?', DIGEST, '/attendance?date=2030-03-04', uid('lambda', 'boss@lambda.test')));
+  await reminders.tick(at('2030-03-04', '08:50'));
+  ok(lamGot('early', NOT_MARKED) === 1 && lamGot('usual', NOT_MARKED) === 0 && lamGot('noon', NOT_MARKED) === 0, 'not-marked is timed from each person\'s own start');
+  await reminders.tick(at('2030-03-04', '10:50'));
+  ok(lamGot('usual', NOT_MARKED) === 1 && lamGot('noon', NOT_MARKED) === 0 && lamList().length === 0, 'and the daily list waits until everyone expected is due');
+  await reminders.tick(at('2030-03-04', '14:50')); await reminders.tick(at('2030-03-04', '15:00'));
+  ok(lamGot('noon', NOT_MARKED) === 1 && lamList().length === 1 && /early/.test(lamList()[0]!.body) && /noon/.test(lamList()[0]!.body), 'then one list names them all');
+  inCo('lambda', () => dbm.run("INSERT INTO attendance(employee_id,date,check_in) VALUES(?, '2030-03-05', '08:00:00')", lamId('early')));
+  await reminders.tick(at('2030-03-06', '07:00'));
+  ok(lamGot('early', NO_OUT) === 0, 'a missed check-out waits for that person\'s own start');
+  await reminders.tick(at('2030-03-06', '08:00'));
+  ok(lamGot('early', NO_OUT) === 1, 'and is then chased');
+  await reminders.tick(at('2030-03-09', '23:00'));
+  ok(lamGot('early', NOT_MARKED) === 1 && lamGot('usual', NOT_MARKED) === 1, 'after their hours nothing is sent');
+  await reminders.tick(at('2030-03-16', '09:00'));
+  ok(lamGot('early', NOT_MARKED) === 2 && lamGot('usual', NOT_MARKED) === 1 && lamGot('noon', NOT_MARKED) === 1, 'a Saturday is a working day only for the person whose schedule says so');
+  inCo('lambda', () => dbm.run("INSERT INTO calendar_events(title,type,start_date) VALUES('Founders','holiday','2030-03-19')"));
+  await reminders.tick(at('2030-03-18', '09:00'));
+  ok(lamGot('early', HOL) === 1 && lamGot('usual', HOL) === 0 && lamGot('noon', HOL) === 0, 'holiday notices go out at each person\'s start');
+  await reminders.tick(at('2030-03-18', '14:30'));
+  ok(lamGot('early', HOL) === 1 && lamGot('usual', HOL) === 1 && lamGot('noon', HOL) === 1, 'once each');
+  inCo('lambda', () => dbm.run('UPDATE employee_schedules SET working_days=?, effective_from=? WHERE employee_id=?', String((T.dow(T.today()) + 1) % 7), T.today(), lamId('early')));
+  inCo('lambda', () => reminders.lateCheckIn(uid('lambda', lam('early')), lamId('early'), '11:00:00'));
+  ok(lamGot('early', 'Late check-in') === 0, 'no late notice on that person\'s day off');
+
+  // schedules and Employee IDs stay inside their company
+  const lamBoss = C(); await lamBoss.login('lambda', 'boss@lambda.test', 'Pass@12345');
+  await lamBoss.get('/staff');
+  const count = (slug: string) => inCo(slug, () => dbm.get<Cols>('SELECT COUNT(*) c FROM employee_schedules')!.c);
+  const zetaBefore = count('zeta');
+  await lamBoss.post(`/staff/${lamId('usual')}/schedule`, { effective_from: T.today(), start_time: '07:00', end_time: '15:00', days_mode: 'default' });
+  ok(count('lambda') === 3 && count('zeta') === zetaBefore, "a schedule is written to that company's database only");
+  const zetaCode = inCo('zeta', () => dbm.get<{ emp_code: string }>('SELECT emp_code FROM employees WHERE email=?', 'amy@zeta.test')!.emp_code);
+  r = await lamBoss.post(`/staff/${lamId('usual')}`, { name: 'usual', email: lam('usual'), role: 'staff', emp_code: zetaCode });
+  ok(r.status === 302 && inCo('lambda', () => !!dbm.get('SELECT 1 FROM employees WHERE emp_code=?', zetaCode)), 'two companies may use the same Employee ID');
+
+  // ---------- main administrators: more of them, sign-in code, own email address
+  await settle(); resetLimits(); age();
+  const boss = root3;
+  const lastMail = (to: string) => mails.filter((m) => m.to === to).pop()?.text || '';
+  const mailedPassword = (to: string) => /Temporary password: (\S+)/.exec(lastMail(to))?.[1] || '';
+  const codeFor = (to: string) => /sign-in code is (\d{6})/.exec(lastMail(to))?.[1] || '';
+  const notCode = (code: string) => (code === '000000' ? '111111' : '000000');
+  const adminRow = (email: string) => tenant.platform(() => dbm.get<Cols>('SELECT * FROM platform_admins WHERE email=?', email))!;
+  const outboxText = () => tenant.platform(() => JSON.stringify(dbm.all('SELECT * FROM email_outbox')));
+  const audited = (action: string) => !!tenant.platform(() => dbm.get('SELECT 1 FROM audit_logs WHERE action=?', action));
+  const platformLogin = async (email: string, password: string) => { const c = C(); await c.get('/platform/login'); const res = await c.post('/platform/login', { email, password }); return { c, res }; };
+  const ageCodes = () => tenant.platform(() => dbm.run('UPDATE platform_login_codes SET created_at=created_at-61000'));
+  const clearCodes = () => tenant.platform(() => dbm.run('DELETE FROM platform_login_codes'));
+
+  await boss.get('/platform/admins');
+  r = await owner.post('/platform/admins', { name: 'Intruder', email: 'intruder@platform.test' });
+  ok(r.status !== 200 && !adminRow('intruder@platform.test'), 'a company administrator cannot add a main administrator');
+  ok((await lamBoss.get('/platform/admins')).loc === '/platform/login', 'nor list them');
+  const bossCsrf = boss.csrf; boss.csrf = 'x';
+  r = await boss.post('/platform/admins', { name: 'Sam', email: 'sam@platform.test' }); ok(r.status === 403 && !adminRow('sam@platform.test'), 'adding one needs the CSRF token');
+  boss.csrf = bossCsrf;
+  r = await boss.post('/platform/admins', { name: '', email: 'bad' }); ok(r.loc === '/platform/admins' && !adminRow('bad'), 'bad details are refused');
+  await boss.post('/platform/admins', { name: 'Sam', email: 'sam@platform.test' });
+  const samPw = mailedPassword('sam@platform.test');
+  ok(!!adminRow('sam@platform.test') && !!samPw && !outboxText().includes(samPw) && audited('platform_admin_add'), 'a main administrator is added; the temporary password is emailed, not stored');
+  r = await boss.get('/platform/admins'); ok(r.status === 200 && r.t.includes(samPw) && /sam@platform\.test/.test(r.t), 'and shown once');
+  ok(!(await boss.get('/platform/admins')).t.includes(samPw), 'only once');
+  await boss.post('/platform/admins', { name: 'Twin', email: 'SAM@platform.test' });
+  ok(tenant.platform(() => dbm.get<Cols>('SELECT COUNT(*) c FROM platform_admins')!.c) === 2, 'the same address cannot be added twice');
+
+  // the second sign-in step
+  process.env.PLATFORM_2FA = '';
+  let attempt = await platformLogin('sam@platform.test', samPw);
+  const sam = attempt.c;
+  let code = codeFor('sam@platform.test');
+  ok(attempt.res.status === 302 && attempt.res.loc === '/platform/login/code' && !!code, 'after the password a code is emailed');
+  ok(!outboxText().includes(code) && !tenant.platform(() => JSON.stringify([dbm.all('SELECT * FROM platform_login_codes'), dbm.all('SELECT * FROM sessions')])).includes(`"${code}"`), 'the code is not stored');
+  ok((await sam.get('/platform')).loc === '/platform/login' && (await sam.get('/platform/admins')).loc === '/platform/login' && (await sam.get('/platform/password')).loc === '/platform/login', 'no access before the code');
+  r = await sam.get('/platform/login/code'); ok(r.status === 200 && /s\*\*\*@platform\.test/.test(r.t), 'the code page masks the address');
+  const csrfBefore = sam.csrf; sam.csrf = 'x';
+  ok((await sam.post('/platform/login/code', { code })).status === 403, 'entering the code needs the CSRF token');
+  sam.csrf = csrfBefore;
+  ok((await sam.post('/platform/login/code', { code: notCode(code) })).status === 401, 'a wrong code is refused');
+  const sidBefore = sam.jar['hr.sid'];
+  r = await sam.post('/platform/login/code', { code });
+  ok(r.status === 302 && r.loc === '/platform' && sam.jar['hr.sid'] !== sidBefore, 'the right code signs in with a new session');
+  ok((await sam.get('/platform')).loc === '/platform/password', 'a new administrator must change the password');
+  ok(tenant.platform(() => dbm.get<Cols>('SELECT COUNT(*) c FROM platform_login_codes WHERE used_at=0')!.c) === 0, 'the code is used up');
+  await sam.get('/platform/password');
+  await sam.post('/platform/password', { current: samPw, next: 'Sam@123456', confirm: 'Sam@123456' });
+  ok((await sam.get('/platform/admins')).status === 200, 'and then manages the console');
+
+  // five tries, then only a new code helps
+  attempt = await platformLogin('sam@platform.test', 'Sam@123456');
+  const guess = attempt.c; code = codeFor('sam@platform.test');
+  await guess.get('/platform/login/code');
+  const tries: number[] = [];
+  for (let i = 0; i < 5; i++) tries.push((await guess.post('/platform/login/code', { code: notCode(code) })).status);
+  r = await guess.post('/platform/login/code', { code });
+  ok(tries.every((s) => s === 401) && r.status === 401 && /no longer be used/.test(r.t), 'after five wrong tries the code is dead');
+  r = await guess.post('/platform/login/code/resend'); ok(r.status === 429 && /wait a minute/.test(r.t), 'a new code cannot be asked for at once');
+  ageCodes();
+  const sentBefore = mails.length;
+  r = await guess.post('/platform/login/code/resend'); ok(r.status === 200 && mails.length === sentBefore + 1, 'but a minute later');
+  const resent2 = codeFor('sam@platform.test');
+  r = await guess.post('/platform/login/code', { code: resent2 }); ok(r.status === 302, 'and the new one works');
+
+  // signing in again at once reuses the code; expiry; hourly limit
+  clearCodes();
+  await platformLogin('sam@platform.test', 'Sam@123456'); code = codeFor('sam@platform.test');
+  const count1 = mails.length;
+  attempt = await platformLogin('sam@platform.test', 'Sam@123456');
+  ok(attempt.res.loc === '/platform/login/code' && mails.length === count1, 'signing in again within a minute sends no second code');
+  await attempt.c.get('/platform/login/code');
+  tenant.platform(() => dbm.run('UPDATE platform_login_codes SET expires_at=?', Date.now() - 1));
+  r = await attempt.c.post('/platform/login/code', { code }); ok(r.status === 401 && /no longer be used/.test(r.t), 'an expired code is refused');
+  for (let i = 0; i < 4; i++) { ageCodes(); await platformLogin('sam@platform.test', 'Sam@123456'); }
+  ageCodes();
+  const count2 = mails.length;
+  attempt = await platformLogin('sam@platform.test', 'Sam@123456');
+  ok(mails.length === count2, 'no more than five unused codes an hour');
+  clearCodes();
+
+  // email trouble: say so, sign nobody in, keep nothing
+  mailer.setTransport({ sendMail: async (m) => { throw new Error(`refused: ${String(m.text)}`); } });
+  attempt = await platformLogin('sam@platform.test', 'Sam@123456');
+  mailer.setTransport({ sendMail: async (m) => { mails.push(m as Mail); } });
+  ok(attempt.res.status === 401 && /could not be emailed/.test(attempt.res.t) && /PLATFORM_2FA=0/.test(attempt.res.t), 'a failed send is reported clearly');
+  ok((await attempt.c.get('/platform')).loc === '/platform/login' && !/sign-in code is \d/.test(outboxText()), 'nobody is signed in and the code is not in the outbox');
+  process.env.PLATFORM_2FA = '0';
+  attempt = await platformLogin('sam@platform.test', 'Sam@123456'); ok(attempt.res.loc === '/platform', 'PLATFORM_2FA=0 skips the code');
+  process.env.PLATFORM_2FA = '';
+
+  // changing your own email address
+  const signIn = async (email: string, password: string) => {
+    clearCodes();
+    const a = await platformLogin(email, password);
+    await a.c.get('/platform/login/code');
+    await a.c.post('/platform/login/code', { code: codeFor(email) });
+    await a.c.get('/platform/password');
+    return a.c;
+  };
+  const here = await signIn('sam@platform.test', 'Sam@123456');
+  const elsewhere = await signIn('sam@platform.test', 'Sam@123456');
+  const change = async (email: string, password = 'Sam@123456') => { await here.post('/platform/account/email', { email, password }); await settle(); return (await here.get('/platform/password')).t; };
+  age();
+  ok(/Current password is incorrect/.test(await change('sam2@platform.test', 'nope')) && !lastMail('sam2@platform.test'), 'changing the address needs the current password');
+  ok(/Another main administrator uses/.test(await change('root@platform.test')), 'an address in use is refused');
+  ok(/confirmation link was sent/.test(await change('sam2@platform.test')), 'a confirmation link goes to the new address');
+  const emailPath = linkIn('sam2@platform.test', '/platform/confirm-email');
+  ok(!!emailPath && /sam2@platform\.test/.test(lastMail('sam@platform.test')) && !!adminRow('sam@platform.test') && outboxClean(), 'the old address is told, nothing changes yet, and the link is not stored');
+  const opener = C(); r = await opener.get(emailPath);
+  ok(r.status === 200 && r.headers.get('cache-control') === 'no-store' && !!adminRow('sam@platform.test'), 'opening the link changes nothing');
+  const openerCsrf = opener.csrf; opener.csrf = 'x';
+  ok((await opener.post(emailPath)).status === 403 && !!adminRow('sam@platform.test'), 'confirming needs the CSRF token');
+  opener.csrf = openerCsrf;
+  ok((await C().get(emailPath.replace('/platform/confirm-email', '/platform/reset'))).status === 400, 'it is not a password reset link');
+  r = await opener.post(emailPath); await settle();
+  ok(r.status === 200 && !!adminRow('sam2@platform.test') && !adminRow('sam@platform.test') && audited('platform_email_change'), 'confirming changes the address');
+  ok((await here.get('/platform')).loc === '/platform/login' && (await elsewhere.get('/platform')).loc === '/platform/login', 'sessions elsewhere are signed out');
+  ok(/no longer signs in/.test(lastMail('sam@platform.test')) && (await opener.post(emailPath)).status === 400, 'the old address is told and the link works once');
+  ok((await platformLogin('sam@platform.test', 'Sam@123456')).res.status === 401, 'the old address no longer signs in');
+  const mine = await signIn('sam2@platform.test', 'Sam@123456');
+  age(); await mine.post('/platform/account/email', { email: 'sam3@platform.test', password: 'Sam@123456' }); await settle();
+  const stale = linkIn('sam3@platform.test', '/platform/confirm-email');
+  await mine.post('/platform/password', { current: 'Sam@123456', next: 'Sam@654321', confirm: 'Sam@654321' });
+  ok(!!stale && (await C().get(stale)).status === 400, 'a password change voids a waiting email link');
+  age(); await mine.get('/platform/password'); await mine.post('/platform/account/email', { email: 'sam3@platform.test', password: 'Sam@654321' }); await settle();
+  const own = linkIn('sam3@platform.test', '/platform/confirm-email');
+  await mine.get(own); await mine.post(own);
+  ok(!!adminRow('sam3@platform.test') && (await mine.get('/platform')).status === 200, 'confirming from a signed-in browser keeps that session');
+
+  // disable, enable, reset
+  process.env.PLATFORM_2FA = '0';
+  const boss2 = (await platformLogin('root@platform.test', 'Root@Reset123')).c;
+  await boss2.get('/platform/admins');
+  const samAdmin = adminRow('sam3@platform.test').id, rootAdmin = adminRow('root@platform.test').id;
+  const setStatus = async (c: Client, id: number, status: string) => { await c.post(`/platform/admins/${id}/status`, { status }); return (await c.get('/platform/admins')).t; };
+  const disabled = (id: number) => !!tenant.platform(() => dbm.get('SELECT 1 FROM platform_admin_disabled WHERE admin_id=?', id));
+  ok(/cannot disable your own/.test(await setStatus(boss2, rootAdmin, 'disabled')) && !disabled(rootAdmin), 'you cannot disable yourself, even as the only other one');
+  await setStatus(boss2, samAdmin, 'gone'); ok(!disabled(samAdmin), 'unknown status values are ignored');
+  await mine.get('/platform/companies/new'); await mine.get(`/platform/companies/${acmeId}`);
+  await mine.post(`/platform/companies/${acmeId}/support`, { to: 'staff' });
+  ok((await mine.get('/staff')).status === 200, 'second main administrator is in support mode');
+  age(); resetLimits(); await C().get('/platform/forgot');
+  const asker = C(); await asker.get('/platform/forgot'); await asker.post('/platform/forgot', { email: 'sam3@platform.test' }); await settle();
+  const resetBefore = linkIn('sam3@platform.test', '/platform/reset');
+  process.env.PLATFORM_2FA = '';
+  clearCodes();
+  const half = (await platformLogin('sam3@platform.test', 'Sam@654321')).c;
+  const halfCode = codeFor('sam3@platform.test');
+  await half.get('/platform/login/code');
+  await setStatus(boss2, samAdmin, 'disabled');
+  ok(disabled(samAdmin) && audited('platform_admin_disable'), 'another main administrator can be disabled');
+  ok((await mine.get('/platform')).loc === '/platform/login' && (await mine.get('/staff')).loc === '/login', 'which ends their sessions, support mode included');
+  r = await half.post('/platform/login/code', { code: halfCode }); ok(r.loc === '/platform/login' && (await half.get('/platform')).loc === '/platform/login', 'and a half-finished sign-in');
+  attempt = await platformLogin('sam3@platform.test', 'Sam@654321'); ok(attempt.res.status === 401 && /disabled/.test(attempt.res.t), 'and blocks signing in');
+  age(); resetLimits();
+  const count3 = mails.length;
+  await asker.get('/platform/forgot'); await asker.post('/platform/forgot', { email: 'sam3@platform.test' }); await settle();
+  ok(mails.length === count3 && !!resetBefore && (await C().get(resetBefore)).status === 400, 'and password reset, old links included');
+  ok(/disabled/.test(await setStatus(boss2, samAdmin, 'disabled')) && !disabled(rootAdmin), 'the last active administrator stays');
+  await boss2.post(`/platform/admins/${samAdmin}/reset`);
+  ok(/Enable the account/.test((await boss2.get('/platform/admins')).t), 'a disabled account is not reset');
+  await setStatus(boss2, samAdmin, 'active');
+  ok(!disabled(samAdmin) && audited('platform_admin_enable'), 'enabled again');
+  process.env.PLATFORM_2FA = '0';
+  const again = (await platformLogin('sam3@platform.test', 'Sam@654321')).c;
+  ok((await again.get('/platform')).status === 200, 'and can sign in');
+  await boss2.post(`/platform/admins/${samAdmin}/reset`);
+  const newPw = mailedPassword('sam3@platform.test');
+  ok(!!newPw && !outboxText().includes(newPw) && (await again.get('/platform')).loc === '/platform/login' && audited('platform_admin_reset'), 'a password reset signs them out and emails a temporary password');
+  attempt = await platformLogin('sam3@platform.test', newPw); ok((await attempt.c.get('/platform')).loc === '/platform/password', 'which must be changed at sign-in');
+  await boss2.post(`/platform/admins/${rootAdmin}/reset`);
+  ok((await boss2.get('/platform')).status === 200, 'your own password is not reset from the list');
+
+  // ---------- the scheduled job for hosts without timers
+  newCo('sched', T.addDays(T.today(), 2));
+  tenant.platform(() => dbm.run("UPDATE companies SET trial_ends='2000-01-01' WHERE slug='sched'"));
+  inCo('sched', () => {
+    dbm.setSetting('office_start', '00:00');
+    dbm.run("INSERT INTO calendar_events(title,type,start_date) VALUES('Cron Day','holiday',?)", T.addDays(T.today(), 1));
+  });
+  await settle();
+  const call = async (auth?: string, method = 'POST') => {
+    const res = await fetch(base + '/cron/tick', { method, redirect: 'manual', headers: auth === undefined ? {} : { Authorization: auth } });
+    return { status: res.status, t: await res.text(), cookies: res.headers.getSetCookie() };
+  };
+  const cronSecret = 'cron-secret-for-tests-0123';
+  const told = () => notes('sched', 'boss@sched.test', HOL);
+  const renewals = () => mails.filter((m) => m.to === 'boss@sched.test' && /subscription ends/.test(m.subject)).length;
+  const sessions = () => tenant.platform(() => dbm.get<Cols>('SELECT COUNT(*) c FROM sessions')!.c);
+  const sessionsBefore = sessions();
+  ok((await call(`Bearer ${cronSecret}`)).status === 404 && (await call('Bearer ')).status === 404, 'without CRON_SECRET there is no such page');
+  process.env.CRON_SECRET = 'short';
+  ok((await call('Bearer short')).status === 404, 'a short secret is not accepted');
+  process.env.CRON_SECRET = cronSecret;
+  const refused = [await call(), await call('Bearer wrong-secret-0123456789'), await call(cronSecret), await call(`Bearer ${cronSecret}x`)];
+  ok(refused.every((x) => x.status === 401) && told() === 0 && renewals() === 0, 'a missing or wrong secret is refused and nothing runs');
+  ok((await call(`Bearer ${cronSecret}`, 'GET')).status === 404, 'only POST runs it');
+  mails.length = 0;
+  const [one, two] = await Promise.all([call(`Bearer ${cronSecret}`), call(`Bearer ${cronSecret}`)]);
+  ok(one!.status === 200 && two!.status === 200 && one!.t === '{"ok":true}' && two!.t === '{"ok":true}', 'the right secret runs it and the reply names no company');
+  ok(told() === 1 && renewals() === 1, 'two calls at once send each reminder once');
+  ok(mails.filter((m) => m.to === 'boss@sched.test').length === 2 && tenant.platform(() => dbm.get<Cols>("SELECT COUNT(*) c FROM email_outbox WHERE status IN ('queued','sending')")!.c) === 0, 'and the mail has left before the reply');
+  ok((await call(`Bearer ${cronSecret}`)).status === 200 && told() === 1 && renewals() === 1, 'calling again repeats nothing');
+  ok([...refused, one!, two!].every((x) => !x.cookies.length) && sessions() === sessionsBefore, 'no session or cookie is made');
+  const partly = await reminders.tick(new Date(), Date.now() - 1);
+  ok(partly === false && (await reminders.tick(new Date())) === true, 'a pass that runs out of time says so, and the next one finishes');
+  process.env.CRON_SECRET = '';
+  mails.length = 0;
+
+  // ---------- every email has a themed HTML form beside its plain text
+  type Html = Mail & { html: string; attachments: { cid: string }[] };
+  const htmlOf = (to: string) => mails.filter((m) => m.to === to).pop() as Html;
+  const url = 'https://hr.example.test';
+  const rendered = emailTemplate.render({
+    subject: 'Hi <img src=x onerror=1> & "you"', brand: '<b>Evil & Co</b>', appUrl: url,
+    text: `Hello <script>alert(1)</script>,\n\nLogin: a@b.test\nTemporary password: p<4>&ss\n\nYour sign-in code is 012345\n\nSign in: ${url}/login?company=acme\n\nhttps://evil.example/login\n${url}.evil.example/reset?token=x\n${url}/x"onmouseover="y\nSee ${url}/login now`,
+  });
+  ok(!/<script|<img src=x|<b>Evil|onmouseover="/.test(rendered) && rendered.includes('&#60;script&#62;') && rendered.includes('p&#60;4&#62;&#38;ss') && rendered.includes('&#60;b&#62;Evil &#38; Co'), 'subject, company name and text are escaped');
+  const hrefs = [...rendered.matchAll(/href="([^"]*)"/g)].map((m) => m[1]!);
+  ok(hrefs.every((h) => h === `${url}/login?company=acme` || h === 'tel:+916282268453') && hrefs.length === 3, "only a portal address on its own line becomes a link");
+  ok(/>Sign in<\/a>/.test(rendered) && /letter-spacing:8px[^>]*>012345</.test(rendered) && /Developed &amp; Managed By/.test(rendered) && /\+91 62822 68453/.test(rendered), 'button, large code and footer are there');
+  ok(!/src="(https?:)?\/\//.test(rendered) && !/<link|<script|url\(/i.test(rendered), 'nothing is loaded from elsewhere');
+  resetLimits(); age(); mails.length = 0;
+  await C().get('/platform/forgot');
+  const mailAsker = C(); await mailAsker.get('/platform/forgot'); await mailAsker.post('/platform/forgot', { email: 'root@platform.test' }); await settle();
+  const linkMail = htmlOf('root@platform.test');
+  const resetUrl = /(https:\/\/hr\.example\.test\/platform\/reset\?token=[\w-]+)/.exec(linkMail.text)![1]!;
+  ok(linkMail.html.includes(`href="${resetUrl}"`) && />Choose a new password<\/a>/.test(linkMail.html) && /AMDG HR/.test(linkMail.html), 'a message sent at once has the button, and keeps its plain text');
+  ok(linkMail.attachments.length === 1 && linkMail.html.includes(`cid:${linkMail.attachments[0]!.cid}`), 'the logo travels inside the message');
+  inCo('acme', () => mailer.send({ to: 'queued@acme.test', subject: 'Queued <one>', text: 'Hello <there>,\n\nA notice.\n' }));
+  await settle(); await settle();
+  const queuedMail = htmlOf('queued@acme.test');
+  ok(queuedMail.text === 'Hello <there>,\n\nA notice.\n' && queuedMail.html.includes('Queued &#60;one&#62;') && queuedMail.html.includes(saas.companyBySlug('acme')!.name), 'a queued message is formatted too, under the company name');
+
   // ---------- one refused message must not hold up the others (real SMTP client, local stand-in server)
   await settle();
   let smtpMode = '';
@@ -426,4 +1011,4 @@ class Client {
   console.log(`\n${pass} passed, ${fail} failed`);
   server.close();
   process.exit(fail ? 1 : 0);
-})().catch((e) => { console.error('ERR', e); process.exit(1); });
+})().catch((e) => { realError('ERR', e); process.exit(1); }); // console.error may still be captured here

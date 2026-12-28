@@ -2,8 +2,9 @@ import crypto from 'crypto';
 import session from 'express-session';
 import { get, run, hasPerm } from './db';
 import * as tenant from './tenant';
+import * as platformAdmins from './platformAdmins';
 import type { RequestHandler, Request } from 'express';
-import type { PlatformAdmin, Role, StoredSession } from './types/rows';
+import type { Role, StoredSession } from './types/rows';
 import type { SessionUser } from './types/express';
 
 type Done = (err?: unknown) => void;
@@ -55,7 +56,9 @@ const loadUser: RequestHandler = (req, res, next) => {
   req.user = null;
   req.support = false;
   const pid = req.session && req.session.platformId;
-  req.platformAdmin = pid ? tenant.platform(() => get<PlatformAdmin>('SELECT * FROM platform_admins WHERE id=?', pid)) || null : null;
+  req.platformAdmin = pid ? platformAdmins.activeById(pid) : null;
+  // A disabled main administrator loses the whole session, support mode included.
+  if (pid && !req.platformAdmin) { delete req.session.platformId; delete req.session.companyId; req.session.userId = null; }
   const uid = req.session && req.session.userId;
   if (uid && tenant.current()) {
     const u = get<SessionUser>(
@@ -116,6 +119,15 @@ const requirePerm = (perm: string): RequestHandler => (req, res, next) => {
   next();
 };
 
+// Rules for a password a person chooses. Returns what is wrong with it, or null.
+function newPasswordError(np: unknown, confirm: unknown) {
+  const p = String(np || '');
+  if (p.length < 8) return 'New password must be at least 8 characters.';
+  if (!/[A-Za-z]/.test(p) || !/\d/.test(p)) return 'New password must contain letters and numbers.';
+  if (np !== confirm) return 'The two new passwords do not match.';
+  return null;
+}
+
 // Simple in-memory login throttle (per IP+identifier)
 const attempts = new Map<string, { count: number; first: number }>();
 function throttleKey(req: Request, id: unknown) { return `${tenant.key()}|${req.ip}|${String(id || '').toLowerCase()}`; }
@@ -131,4 +143,4 @@ function recordFailure(req: Request, id: unknown) {
 }
 function clearFailures(req: Request, id: unknown) { attempts.delete(throttleKey(req, id)); }
 
-export { DbStore, purgeSessions, sessionKey, dropSessions, dropPlatformSessions, loadUser, csrf, requireLogin, requireRole, requirePerm, tooManyAttempts, recordFailure, clearFailures, ROLE_LABEL };
+export { DbStore, purgeSessions, sessionKey, dropSessions, dropPlatformSessions, loadUser, csrf, requireLogin, requireRole, requirePerm, newPasswordError, tooManyAttempts, recordFailure, clearFailures, ROLE_LABEL };

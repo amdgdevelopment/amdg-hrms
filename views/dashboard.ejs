@@ -8,9 +8,15 @@
           <span class="badge <%= todayAtt.late ? 'b-warn' : 'b-ok' %>"><%= todayAtt.late ? 'Late arrival' : 'Present' %></span>
           In: <b><%= T.fmtTime(todayAtt.check_in) %></b>
           · Out: <b><%= todayAtt.check_out ? T.fmtTime(todayAtt.check_out) : 'not yet' %></b>
+        <% } else if (todayShift.holiday || todayShift.weeklyOff) { %>
+          <span class="badge b-info"><%= todayShift.holiday ? 'Holiday' : 'Weekly off' %></span>
+          <span class="mute">Attendance is not expected today.</span>
         <% } else { %>
           <span class="badge b-err">Not checked in today</span>
           <a class="btn amber sm" href="/scan">📷 Scan QR now</a>
+        <% } %>
+        <% if ((todayAtt && todayAtt.check_in) || !(todayShift.holiday || todayShift.weeklyOff)) { %>
+          <div class="mute today-hours">Today's hours: <%= T.fmtTime(todayShift.start) %> – <%= T.fmtTime(todayShift.end) %><%= todayShift.custom ? ' (your schedule)' : '' %></div>
         <% } %>
       </div>
       <a class="btn alt" href="/idcard">My ID card</a>

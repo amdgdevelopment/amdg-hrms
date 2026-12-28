@@ -70,6 +70,8 @@
       <% if (support) { %><div class="notice row between"><span>Main administrator is managing <b><%= company.name %></b> (<%= company.slug %>).</span>
         <form method="post" action="/platform/exit"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn sm" type="submit">Exit company</button></form></div><% } %>
       <% if (user.role === 'admin' && subscription && subscription.state !== 'active') { %><div class="notice"><%= subscription.state === 'trial' ? 'Free trial' : 'Subscription ' + subscription.state %><%= subscription.ends ? (subscription.state === 'trial' ? ' until ' : ' · ended ') + T.fmtDate(subscription.ends) : '' %>. <a href="/billing">Subscription details</a></div><% } %>
+      <% if (typeof unverified === 'string' && user.role === 'admin' && path !== '/verify-email') { %><div class="notice row between"><span>Verify your email address <b><%= unverified %></b>. Staff can't be added until it is verified.</span>
+        <a class="btn sm" href="/verify-email">Verify email</a></div><% } %>
       <% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>
 <% } else { %>
 <main class="guest-wrap" id="content" tabindex="-1">

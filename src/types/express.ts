@@ -16,6 +16,7 @@ export type Form = { [field: string]: string | undefined };
 declare module 'express-session' {
   interface SessionData {
     companyId?: number; userId?: number | null; sk?: string; csrf?: string; flash?: Flash; returnTo?: string; platformId?: number;
+    pending2fa?: { adminId: number; codeId: number; pw: string; at: number }; // password accepted, code awaited
   }
 }
 

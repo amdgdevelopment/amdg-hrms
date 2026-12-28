@@ -14,6 +14,8 @@ import T from '../src/time';
 import * as dbm from '../src/db';
 import * as qr from '../src/qr';
 import * as punches from '../src/punches';
+import * as schedule from '../src/schedule';
+import * as status from '../src/attendanceStatus';
 import app from '../src/app';
 import * as demo from './seed-demo';
 import * as tenant from '../src/tenant';
@@ -67,6 +69,7 @@ class Client {
 
 (async () => {
   const server = app.listen(0);
+  server.keepAliveTimeout = 120000; // synchronous database calls block the loop; a reused socket must not have expired meanwhile
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   let r: Awaited<ReturnType<Client['req']>>;
   let jr: Awaited<ReturnType<Client['json']>>; // replies to the JSON posts
@@ -81,6 +84,12 @@ class Client {
   r = await C().get('/favicon.ico'); ok(r.status === 200 && /icon/.test(r.type) && r.buf.length > 1000 && r.buf.readUInt16LE(2) === 1, '/favicon.ico serves a real .ico file');
   for (const f of ['logo.png', 'logo-emblem.png', 'favicon-32.png', 'favicon-16.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png']) { const a = await C().get('/static/img/' + f); ok(a.status === 200 && /png/.test(a.type) && a.buf.slice(1, 4).toString() === 'PNG', `image served: ${f}`); }
   r = await C().get('/static/manifest.webmanifest'); ok(r.status === 200 && JSON.parse(r.t).icons.length === 2 && JSON.parse(r.t).short_name === 'AMDG HR', 'web app manifest is served and valid');
+
+  // ---------- without email there are no links: reset goes through Administration, sign-up needs no verification
+  r = await C().get('/forgot'); ok(r.status === 200 && /contact the <b>Administration/.test(r.t), 'without email, forgot password points to Administration');
+  const nomail = C(); await nomail.get('/register');
+  r = await nomail.post('/register', { company: 'No Mail', slug: 'nomail', name: 'Nia', email: 'nia@nomail.test', password: 'Nomail@123' });
+  ok(r.status === 302 && !tenant.platform(() => dbm.get('SELECT 1 FROM company_verification')) && (await nomail.get('/staff/new')).status === 200, 'without email, a new company needs no verification');
 
   // ---------- admin
   const admin = C();
@@ -430,6 +439,247 @@ class Client {
   }
   ok(openedFor('https://example.test/somewhere-else') === '', 'scan page ignores a QR code that is not an attendance link');
 
+  // ---------- per-person working hours and work days (independent of today's date and time)
+  {
+    const today = T.today();
+    const add = T.addDays;
+    const noHoliday = (a: string, b = a) => !dbm.get("SELECT 1 FROM calendar_events WHERE type='holiday' AND start_date<=? AND COALESCE(end_date,start_date)>=?", b, a);
+    const person = (name: string, email: string) => dbm.createEmployeeWithUser({ name, email, role: 'staff', password: 'Sched@12345', designation: 'Clerk', department: 'Operations', mustChange: 0 });
+    const five = person('Five Day', 'five@amdghr.local'), six = person('Six Day', 'six@amdghr.local');
+    const fiveC = C(), sixC = C();
+    await fiveC.login('five@amdghr.local', 'Sched@12345'); await sixC.login('six@amdghr.local', 'Sched@12345');
+    const insert = (id: number, from: string, start: string | null, end: string | null, days: string | null) =>
+      dbm.run('INSERT INTO employee_schedules(employee_id,effective_from,start_time,end_time,working_days,created_at) VALUES(?,?,?,?,?,?)', id, from, start, end, days, T.stamp());
+    const rowsOf = (id: number) => dbm.get<Cols>('SELECT COUNT(*) c FROM employee_schedules WHERE employee_id=?', id)!.c;
+    const total = () => dbm.get<Cols>('SELECT COUNT(*) c FROM employee_schedules')!.c;
+
+    // a past Friday-to-Monday with no holidays, plus the week before it
+    let sat = add(today, -3);
+    while (T.dow(sat) !== 6) sat = add(sat, -1);
+    while (!noHoliday(add(sat, -8), add(sat, 2))) sat = add(sat, -7);
+    const fri = add(sat, -1), sun = add(sat, 1), mon = add(sat, 2);
+    insert(five, fri, '08:00', '16:00', '1,2,3,4,5'); // past rows can only be created directly, not through the form
+
+    let s = schedule.scheduleFor(six, today);
+    ok(s.start === '09:30' && s.end === '18:00' && s.days.join() === '1,2,3,4,5,6' && !s.custom, 'no schedule -> organisation defaults');
+    s = schedule.scheduleFor(five, add(fri, -1)); ok(s.start === '09:30' && !s.custom, 'before effective_from the defaults apply');
+    s = schedule.scheduleFor(five, fri); ok(s.start === '08:00' && s.end === '16:00' && s.days.join() === '1,2,3,4,5' && s.custom, 'from effective_from the personal schedule applies');
+
+    ok(status.flagsFor(five, fri, '09:00:00', null).late === 1 && status.flagsFor(six, fri, '09:00:00', null).late === 0, 'the same check-in is late for one person and not another');
+    ok(status.flagsFor(five, fri, null, '17:00:00').early === 0 && status.flagsFor(six, fri, null, '17:00:00').early === 1, 'early departure follows the personal end time');
+    await admin.get('/attendance');
+    for (const id of [five, six]) await admin.post('/attendance/manual', { employee_id: String(id), date: fri, status: 'Present', check_in: '09:00', check_out: '17:00', reason: 'schedule test' });
+    const flags = (id: number, d: string) => { const a = dbm.get<{ late: number; early: number }>('SELECT late,early FROM attendance WHERE employee_id=? AND date=?', id, d)!; return `${a.late}${a.early}`; };
+    ok(flags(five, fri) === '10' && flags(six, fri) === '01', 'manual entry uses each person\'s timings');
+    dbm.run('DELETE FROM attendance_punches WHERE employee_id IN (?,?)', five, six);
+    dbm.run('DELETE FROM attendance WHERE employee_id IN (?,?)', five, six);
+
+    const codes = (id: number, dates: string[]) => dates.map((d) => status.matrix([id], [d]).get(id)!.get(d)!.code).join();
+    const mx = status.matrix([five, six], [add(sat, -7), sat]);
+    ok(mx.get(five)!.get(sat)!.code === 'W' && mx.get(six)!.get(sat)!.code === 'A', 'work days differ per person (W for one, A for the other)');
+    ok(mx.get(five)!.get(add(sat, -7))!.code === 'A', 'dates before effective_from keep the default work days');
+
+    for (const id of [five, six]) dbm.run("INSERT INTO leave_applications(employee_id,leave_type_id,from_date,to_date,days,reason,status,created_at) VALUES(?,1,?,?,1,'span','approved',?)", id, fri, mon, T.stamp());
+    ok(codes(five, [fri, sat, sun, mon]) === 'L,W,W,L', 'leave spanning weekly offs shows W (5-day person)');
+    ok(codes(six, [fri, sat, sun, mon]) === 'L,L,W,L', 'leave spanning weekly offs shows W (6-day person)');
+    const hid = dbm.run("INSERT INTO calendar_events(title,type,start_date,created_at) VALUES('Sched holiday','holiday',?,?)", mon, T.stamp()).lastInsertRowid!;
+    ok(codes(five, [mon]) === 'H', 'leave on a holiday shows H');
+    ok(status.totals(status.matrix([five], [fri, sat, sun, mon]).get(five)!).L === 1, 'holidays and weekly offs are not counted as leave days');
+    dbm.run('DELETE FROM calendar_events WHERE id=?', hid);
+    dbm.run("INSERT INTO attendance(employee_id,date,check_in,check_out,status,source,total_minutes) VALUES(?,?,'09:00:00','17:00:00','Present','manual',480)", five, sat);
+    ok(codes(five, [sat]) === 'P', 'attendance on a day off during leave is still shown as present');
+    dbm.run('DELETE FROM attendance WHERE employee_id=?', five);
+    dbm.run('DELETE FROM leave_applications WHERE employee_id IN (?,?)', five, six);
+
+    // a department's holiday is a holiday for that department only
+    const other = dbm.createEmployeeWithUser({ name: 'Other Dept', email: 'otherdept@amdghr.local', role: 'staff', password: 'Sched@12345', department: 'Accounts', mustChange: 0 });
+    const otherC = C(); await otherC.login('otherdept@amdghr.local', 'Sched@12345');
+    const ops = dbm.get<Cols>("SELECT id FROM departments WHERE name='Operations'")!.id;
+    const deptHoliday = (date: string) => dbm.run("INSERT INTO calendar_events(title,type,start_date,department_id,created_at) VALUES('Ops only','holiday',?,?,?)", date, ops, T.stamp()).lastInsertRowid!;
+    let dh = deptHoliday(mon);
+    ok(codes(six, [mon]) === 'H', "a department holiday is a holiday in that department's register");
+    ok(codes(other, [mon]) === 'A', 'and not in the register of another department');
+    const both = status.matrix([six, other], [mon]);
+    ok(both.get(six)!.get(mon)!.code === 'H' && both.get(other)!.get(mon)!.code === 'A', 'also when both are resolved together');
+    dbm.run('DELETE FROM calendar_events WHERE id=?', dh);
+    dh = deptHoliday(today);
+    r = await sixC.get('/'); ok(/>Holiday</.test(r.t) && !/Not checked in today/.test(r.t), "a department holiday shows on that department's dashboard");
+    r = await otherC.get('/'); ok(!/>Holiday</.test(r.t), "and not on another department's");
+    r = await admin.get('/'); ok(!/attendance is not expected/.test(r.t) || T.dow(today) === 0, "one department's holiday does not switch off the administrator's day");
+    dbm.run('DELETE FROM calendar_events WHERE id=?', dh);
+
+    // leave day counts in a future week without holidays
+    let wk = add(today, 14);
+    while (T.dow(wk) !== 1) wk = add(wk, 1);
+    while (!noHoliday(wk, add(wk, 6))) wk = add(wk, 7);
+    const preview = async (c: Client, a: string, b: string) => (JSON.parse((await c.get(`/leave/preview?from=${a}&to=${b}`)).t) as { days: number }).days;
+    ok(await preview(fiveC, wk, add(wk, 6)) === 5 && await preview(sixC, wk, add(wk, 6)) === 6, 'a full week counts 5 leave days for a 5-day person, 6 for a 6-day person');
+    await fiveC.get('/leave/apply'); await sixC.get('/leave/apply');
+    r = await fiveC.post('/leave/apply', { leave_type_id: '1', from_date: add(wk, 5), to_date: add(wk, 6), reason: 'weekend' });
+    ok(r.status === 422 && /non-working days/.test(r.t), 'a range made only of days off is rejected');
+    r = await sixC.post('/leave/apply', { leave_type_id: '1', from_date: add(wk, 5), to_date: add(wk, 6), reason: 'weekend' });
+    ok(r.status === 302 && dbm.get<{ days: number }>('SELECT days FROM leave_applications WHERE employee_id=?', six)!.days === 1, 'the same range is one leave day for a 6-day person');
+
+    // leave day counts skip a department holiday for that department only; saved applications keep their count
+    {
+      let w = add(wk, 7);
+      while (!noHoliday(w, add(w, 6))) w = add(w, 7);
+      const tue = add(w, 1), wed = add(w, 2), thu = add(w, 3);
+      const otherId = other;
+      const balance = (id: number) => { const b = dbm.get<Cols>('SELECT used,pending FROM leave_balances WHERE employee_id=? AND leave_type_id=1 AND year=?', id, Number(w.slice(0, 4))); return b ? `${b.used}/${b.pending}` : '0/0'; };
+      const apply = async (c: Client, a: string, b: string) => { await c.get('/leave/apply'); return c.post('/leave/apply', { leave_type_id: '1', from_date: a, to_date: b, reason: 'dept holiday' }); };
+      const appOf = (id: number) => dbm.get<Cols & { days: number }>('SELECT id,days,status FROM leave_applications WHERE employee_id=? ORDER BY id DESC LIMIT 1', id)!;
+      const opsDay = deptHoliday(wed);
+      ok(await preview(sixC, w, add(w, 4)) === 4, 'the live preview skips a holiday of your own department');
+      ok(await preview(otherC, w, add(w, 4)) === 5, "but counts another department's holiday as a leave day");
+      r = await apply(sixC, wed, wed); ok(r.status === 422 && /non-working days/.test(r.t), 'no leave is needed on your own department holiday');
+      r = await apply(otherC, wed, wed); ok(r.status === 302 && appOf(otherId).days === 1, "leave on another department's holiday is counted and saved");
+      const companyDay = dbm.run("INSERT INTO calendar_events(title,type,start_date,created_at) VALUES('All','holiday',?,?)", thu, T.stamp()).lastInsertRowid!;
+      ok(await preview(sixC, w, add(w, 4)) === 3 && await preview(otherC, w, add(w, 4)) === 4, 'a company-wide holiday is skipped for everyone');
+      dbm.run('DELETE FROM calendar_events WHERE id=?', companyDay);
+
+      // holidays added or removed afterwards change no saved count, and cancel / reject / approve move exactly that count
+      const start = balance(otherId);
+      r = await apply(otherC, tue, thu);
+      ok(r.status === 422, 'overlapping application refused');
+      const later = add(w, 4);
+      await apply(otherC, later, add(later, 1));
+      const two = appOf(otherId);
+      const added = dbm.run("INSERT INTO calendar_events(title,type,start_date,created_at) VALUES('Added later','holiday',?,?)", later, T.stamp()).lastInsertRowid!;
+      ok(two.days === 2 && appOf(otherId).days === 2, 'a saved application keeps its day count');
+      await dir.get('/leave/' + two.id); await dir.post(`/leave/${two.id}/action`, { action: 'approve', remarks: 'ok' });
+      const approved = appOf(otherId).status === 'approved';
+      await admin.get('/leave/' + two.id); await admin.post(`/leave/${two.id}/cancel`, {});
+      ok(approved && appOf(otherId).status === 'cancelled' && balance(otherId) === start, 'approving then cancelling it leaves the balance where it was');
+      await apply(otherC, add(w, 5), add(w, 5));
+      const one = appOf(otherId);
+      await dir.get('/leave/' + one.id); await dir.post(`/leave/${one.id}/action`, { action: 'reject', remarks: 'no' });
+      ok(appOf(otherId).status === 'rejected' && balance(otherId) === start, 'and so does rejecting one');
+      dbm.run('DELETE FROM calendar_events WHERE id IN (?,?)', added, opsDay);
+    }
+
+    // only Administration can change timings
+    const form = { effective_from: today, start_time: '11:00', end_time: '19:00', days_mode: 'custom', working_days: ['1', '2'] };
+    let before = total();
+    for (const [label, email] of [['Director', 'director@amdghr.local'], ['Assistant Director', 'ad@amdghr.local']] as const) {
+      const c = C(); await c.login(email, 'Demo@12345');
+      r = await c.post(`/staff/${six}/schedule`, form);
+      ok(r.status === 403 && total() === before, `${label} cannot change working hours`);
+    }
+    await sixC.get(`/staff/${six}`);
+    r = await sixC.post(`/staff/${six}/schedule`, form); ok(r.status === 403 && total() === before, 'staff cannot change their own working hours');
+    r = await sixC.post(`/staff/${five}/schedule`, form); ok(r.status === 403 && total() === before, 'staff cannot change anyone else\'s working hours');
+    r = await sixC.post(`/staff/${six}`, { mobile: '9000000001', ...form });
+    ok(r.status === 302 && total() === before && dbm.setting('office_start') === '09:30' && !schedule.scheduleFor(six, today).custom, 'schedule fields posted with the own-profile form are ignored');
+    r = await sixC.get(`/staff/${six}`); ok(r.status === 200 && /Work schedule/.test(r.t) && !/Save schedule/.test(r.t), 'staff see their schedule read-only');
+
+    r = await admin.get(`/staff/${six}`); ok(/Save schedule/.test(r.t), 'the administrator gets the schedule form');
+    const bad: [Record<string, string | string[]>, string][] = [
+      [{ effective_from: add(today, -1) }, 'a past date'], [{ effective_from: '2030-02-30' }, 'a date that does not exist'], [{ effective_from: '' }, 'a missing date'],
+      [{ start_time: '25:00' }, 'an impossible time'], [{ end_time: '' }, 'only one of the two times'], [{ end_time: '11:00' }, 'an end time that is not after the start'],
+      [{ working_days: [] }, 'custom days with none selected'], [{ working_days: ['1', '9'] }, 'an unknown weekday'], [{ days_mode: '' }, 'no days mode'],
+    ];
+    for (const [change, label] of bad) {
+      r = await admin.post(`/staff/${six}/schedule`, { ...form, ...change });
+      ok(r.status === 302 && total() === before, `rejected: ${label}`);
+    }
+    r = await admin.post('/staff/999999/schedule', form); ok(r.status === 404 && total() === before, 'rejected: unknown employee');
+
+    // bodies the form never sends: CSRF token in the header, then no body, multipart or JSON with non-string values
+    const send = (body?: string | FormData, type?: string) => fetch(`${base}/staff/${six}/schedule`, { method: 'POST', redirect: 'manual', body,
+      headers: { Cookie: Object.entries(admin.jar).map(([k, v]) => `${k}=${v}`).join('; '), 'X-CSRF-Token': admin.csrf, ...(type ? { 'Content-Type': type } : {}) } });
+    const multipart = new FormData(); multipart.append('effective_from', today); multipart.append('days_mode', 'default');
+    const obj = { toString: 1 };
+    const json = (change: object): [string, string] => [JSON.stringify({ ...form, ...change }), 'application/json'];
+    const odd: [[(string | FormData)?, string?], string][] = [
+      [[], 'no body'], [[multipart], 'a multipart body'],
+      [json({ effective_from: obj }), 'an object as the date'], [json({ effective_from: [today] }), 'a list as the date'],
+      [json({ start_time: obj }), 'an object as the check-in time'], [json({ end_time: obj }), 'an object as the check-out time'],
+      [json({ start_time: 0, end_time: 0 }), 'numbers as both times'], [json({ days_mode: obj }), 'an object as the days mode'],
+      [json({ working_days: obj }), 'an object as the working days'], [json({ working_days: [['1']] }), 'a nested list of working days'],
+      [json({ reset: obj }), 'an object as reset'],
+    ];
+    for (const [args, label] of odd) {
+      const res = await send(...args);
+      ok(res.status === 302 && res.headers.get('location') === `/staff/${six}` && total() === before, `rejected: ${label}`);
+    }
+
+    // future change, then reset
+    const f1 = add(today, 5), f2 = add(today, 10);
+    r = await admin.post(`/staff/${six}/schedule`, { effective_from: f1, start_time: '11:00', end_time: '19:00', days_mode: 'default' });
+    s = schedule.scheduleFor(six, f1);
+    ok(r.status === 302 && s.start === '11:00' && s.days.join() === '1,2,3,4,5,6' && !schedule.scheduleFor(six, add(f1, -1)).custom, 'future change starts on its date; unset days fall back to the default');
+    await admin.post(`/staff/${six}/schedule`, { effective_from: f1, start_time: '', end_time: '', days_mode: 'custom', working_days: ['2', '1', '1'] });
+    s = schedule.scheduleFor(six, f1);
+    ok(rowsOf(six) === 1 && s.start === '09:30' && s.days.join() === '1,2', 'saving the same date again replaces it; unset times fall back to the default');
+    await admin.post(`/staff/${six}/schedule`, { effective_from: f2, reset: '1' });
+    ok(!schedule.scheduleFor(six, f2).custom && schedule.scheduleFor(six, add(f2, -1)).custom, 'reset returns to the organisation default from that date');
+
+    // a change starting today updates today's flags
+    dbm.run("INSERT INTO attendance(employee_id,date,check_in,check_out,status,source) VALUES(?,?,'09:00:00','17:00:00','Present','qr')", six, today);
+    const queued = () => dbm.get<Cols>('SELECT COUNT(*) c FROM sheet_sync_queue')!.c;
+    const q0 = queued();
+    await admin.post(`/staff/${six}/schedule`, { effective_from: today, start_time: '08:00', end_time: '16:00', days_mode: 'default' });
+    ok(flags(six, today) === '10' && queued() === q0 + 1, 'today: late / early recalculated and the row queued for the sheet');
+    await admin.post(`/staff/${six}/schedule`, { effective_from: today, start_time: '10:00', end_time: '18:00', days_mode: 'default' });
+    ok(flags(six, today) === '01', 'today: flags recalculated again after another change');
+    const log = JSON.parse(dbm.get<{ details: string }>("SELECT details FROM audit_logs WHERE action='staff_schedule_update' AND entity_id=? ORDER BY id DESC LIMIT 1", six)!.details) as { effective_from: string; old: { start_time: string }; new: { start_time: string } };
+    ok(log.effective_from === today && log.old.start_time === '08:00' && log.new.start_time === '10:00', 'schedule change is audited with old and new values');
+    dbm.run('DELETE FROM attendance WHERE employee_id=?', six);
+
+    // "attendance not expected" notice follows the schedules
+    const tracked = dbm.all<Cols>("SELECT e.id FROM employees e JOIN users u ON u.employee_id=e.id WHERE e.track_attendance=1 AND u.status='active'").map((x) => x.id);
+    dbm.run('DELETE FROM employee_schedules');
+    for (const id of tracked) insert(id, today, null, null, String((T.dow(today) + 1) % 7));
+    r = await admin.get('/'); ok(/attendance is not expected/.test(r.t), 'notice shown when nobody is scheduled today');
+    dbm.run('UPDATE employee_schedules SET working_days=? WHERE employee_id=?', String(T.dow(today)), six);
+    r = await admin.get('/'); ok(/attendance is not expected/.test(r.t) === !noHoliday(today), 'notice hidden when someone is scheduled today (unless it is a holiday)');
+    r = await sixC.get('/'); ok(r.status === 200, 'staff dashboard works with a personal schedule');
+    dbm.run('DELETE FROM employee_schedules');
+
+    // ---------- Employee ID edited by the administrator
+    const codeOf = (id: number) => dbm.get<Cols>('SELECT emp_code FROM employees WHERE id=?', id)!.emp_code;
+    const edit = (id: number, name: string, email: string, more: Record<string, string> = {}) => admin.post(`/staff/${id}`, { name, email, role: 'staff', ...more });
+    const sixCode = codeOf(six), fiveCode = codeOf(five);
+    r = await admin.get(`/staff/${six}/edit`); ok(new RegExp(`name="emp_code" value="${sixCode}"`).test(r.t), 'the edit form offers the Employee ID');
+    await edit(six, 'Six Day', 'six@amdghr.local');
+    ok(codeOf(six) === sixCode, 'a form without the field leaves the ID alone');
+    for (const [value, why] of [['', /must be 1-20/], ['has space', /must be 1-20/], ['a@b.co', /must be 1-20/], ['-AB', /must be 1-20/], ['A'.repeat(21), /must be 1-20/], [fiveCode.toLowerCase(), /already used/]] as const) {
+      r = await edit(six, 'Six Day', 'six@amdghr.local', { emp_code: value });
+      ok(r.status === 422 && why.test(r.t) && codeOf(six) === sixCode, `Employee ID refused: ${value || '(empty)'}`);
+    }
+    dbm.run("UPDATE employees SET mobile='9123456780' WHERE id=?", five);
+    r = await edit(six, 'Six Day', 'six@amdghr.local', { emp_code: '9123456780' });
+    ok(r.status === 422 && /mobile number of another/.test(r.t) && codeOf(six) === sixCode, "another person's mobile number cannot become an ID");
+    r = await edit(six, 'Six Day', 'six@amdghr.local', { emp_code: 'FIELD_007', mobile: '' });
+    ok(r.status === 302 && codeOf(six) === 'FIELD_007', 'the administrator can change an Employee ID');
+    r = await admin.get(`/staff/${six}`); ok(/print their ID card again/.test(r.t), 'and is told to reprint the ID card');
+    ok(!!dbm.get("SELECT 1 FROM audit_logs WHERE action='employee_id_change' AND entity_id=? AND details LIKE ?", six, `%${sixCode}%FIELD_007%`), 'the change is audited with both IDs');
+    const byCode = C(); r = await byCode.login('field_007', 'Sched@12345'); ok(r.status === 302 && r.loc === '/', 'the new ID signs in');
+    const oldCode = C(); ok((await oldCode.login(sixCode, 'Sched@12345')).status === 401, 'the old one no longer does');
+    r = await edit(five, 'Five Day', 'five@amdghr.local', { emp_code: fiveCode, mobile: 'field_007' });
+    ok(r.status === 422, 'a mobile number cannot be someone else\'s ID');
+    r = await sixC.post(`/staff/${six}`, { emp_code: 'MINE-1' }); ok(codeOf(six) === 'FIELD_007', 'staff cannot change their own ID');
+    // automatic numbering carries on after hand-typed IDs
+    const num = (code: string) => Number(/-(\d+)$/.exec(code)![1]);
+    const prefix = dbm.setting('emp_prefix');
+    const highest = () => Math.max(...dbm.all<Cols>('SELECT emp_code FROM employees').map((e) => (e.emp_code.startsWith(`${prefix}-`) ? num(e.emp_code) : 0)));
+    let top = highest();
+    ok(num(dbm.nextEmpCode()) === top + 1, 'numbering continues after an ID in another style');
+    await edit(six, 'Six Day', 'six@amdghr.local', { emp_code: `${prefix.toLowerCase()}-${String(top + 1).padStart(4, '0')}` });
+    ok(num(dbm.nextEmpCode()) === top + 2, 'and skips a number typed by hand, whatever its letter case');
+    await edit(six, 'Six Day', 'six@amdghr.local', { emp_code: 'X-99999999999999999999'.slice(0, 20) });
+    top = highest();
+    ok(num(dbm.nextEmpCode()) === top + 1, 'a long hand-typed number does not disturb numbering');
+
+    // deleting a person removes their schedule
+    insert(five, today, '08:00', '16:00', null); insert(six, today, '08:00', '16:00', null);
+    before = total();
+    await admin.get(`/staff/${five}`);
+    r = await admin.post(`/staff/${five}/delete`, { confirm: codeOf(five), reason: 'schedule test' });
+    ok(r.status === 302 && !dbm.get('SELECT 1 FROM employees WHERE id=?', five) && rowsOf(five) === 0 && total() === before - 1, 'staff with a schedule can be deleted');
+  }
+
   // ---------- clear test data (runs last: it wipes data)
   const cnt = (sql: string) => dbm.get<Cols>(sql)!.c;
   const CL = { attendance: 'SELECT COUNT(*) c FROM attendance', leave: 'SELECT COUNT(*) c FROM leave_applications', notif: 'SELECT COUNT(*) c FROM notifications', ann: 'SELECT COUNT(*) c FROM announcements', cal: "SELECT COUNT(*) c FROM calendar_events WHERE type<>'holiday'", hol: "SELECT COUNT(*) c FROM calendar_events WHERE type='holiday'", staff: "SELECT COUNT(*) c FROM users WHERE role<>'admin'" };
@@ -454,6 +704,7 @@ class Client {
   r = await admin.get('/leave'); ok(r.status === 200 && /days left/.test(r.t), 'leave balances are recreated automatically after clearing');
   r = await admin.post('/settings/clear-data', { ...okPw, scope: ['holidays', 'audit', 'staff'] });
   ok(cnt(CL.hol) === 0 && cnt(CL.staff) === 0 && dbm.get<Cols>("SELECT COUNT(*) c FROM employees")!.c === 1, 'holidays and all non-admin staff cleared; only the administrator remains');
+  ok(cnt('SELECT COUNT(*) c FROM employee_schedules') === 0, 'working-hour records of cleared staff are removed too');
   ok(cnt('SELECT COUNT(*) c FROM audit_logs') === 1 && dbm.get<Cols>('SELECT action FROM audit_logs')!.action === 'data_cleared', 'audit log cleared except for the record of clearing it');
   r = await admin.get('/'); ok(r.status === 200, 'administrator dashboard still works on the emptied system');
 

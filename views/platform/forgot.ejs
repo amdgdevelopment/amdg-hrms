@@ -1,0 +1,22 @@
+<%- include('_head') %>
+<div class="auth">
+  <%- include('../partials/auth-side') %>
+  <div class="auth-card">
+    <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
+    <h1>Forgot password</h1>
+    <p class="sub">Main administrator</p>
+    <% if (!enabled) { %>
+    <p>Email is not set up on this portal, so a reset link cannot be sent.</p>
+    <% } else if (sent) { %>
+    <div class="alert ok" role="status">If that address belongs to the main administrator, a reset link has been sent. It works for 30 minutes.</div>
+    <% } else { %>
+    <form method="post" action="/platform/forgot">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" required autofocus autocomplete="username"></div>
+      <button class="btn block" type="submit">Send reset link</button>
+    </form>
+    <% } %>
+    <p class="center auth-link"><a href="/platform/login">Back to sign in</a></p>
+  </div>
+</div>
+<%- include('_foot') %>

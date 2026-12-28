@@ -18,6 +18,16 @@ function intervals(attId: number) {
   return all<Punch>('SELECT * FROM attendance_punches WHERE attendance_id=? ORDER BY id', attId);
 }
 
+// Re-apply late / early to a day already recorded (after that person's timings for the day change).
+// Returns the attendance row id, or null if nothing is recorded for that day.
+function refreshFlags(employeeId: number, date: string): number | null {
+  const a = get<Attendance>('SELECT id,check_in,check_out FROM attendance WHERE employee_id=? AND date=?', employeeId, date);
+  if (!a) return null;
+  const f = status.flagsFor(employeeId, date, a.check_in, a.check_out);
+  run('UPDATE attendance SET late=?,early=?,updated_at=? WHERE id=?', f.late, f.early, T.stamp(), a.id);
+  return a.id;
+}
+
 // Re-derive the summary columns from the intervals.
 function recompute(attId: number): Attendance {
   const rows = intervals(attId);
@@ -26,7 +36,8 @@ function recompute(attId: number): Attendance {
   let total = 0;
   for (const r of rows) if (r.in_time && r.out_time && secs(r.out_time) > secs(r.in_time)) total += secs(r.out_time) - secs(r.in_time);
   const checkOut = last && last.out_time ? last.out_time : null;
-  const early = checkOut ? status.flagsFor(null, checkOut).early : 0;
+  const day = get<Attendance>('SELECT employee_id,date FROM attendance WHERE id=?', attId);
+  const early = day && checkOut ? status.flagsFor(day.employee_id, day.date, null, checkOut).early : 0;
   run('UPDATE attendance SET check_in=?,check_out=?,total_minutes=?,early=?,updated_at=? WHERE id=?',
     firstIn ? firstIn.in_time : null, checkOut, Math.round(total / 60), early, T.stamp(), attId);
   return get<Attendance>('SELECT * FROM attendance WHERE id=?', attId)!;
@@ -66,13 +77,13 @@ function scan(employeeId: number, mode: 'in' | 'out' | 'both', ip: string | unde
     if (action === 'in') {
       const first = !rows.length;
       if (!a) {
-        const f = status.flagsFor(now, null);
+        const f = status.flagsFor(employeeId, today, now, null);
         const r = run(`INSERT INTO attendance(employee_id,date,status,late,source,in_ip,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
           employeeId, today, 'Present', f.late, 'qr', ip, T.stamp(), T.stamp());
         a = { id: Number(r.lastInsertRowid), late: f.late };
       } else if (first) { // row existed without intervals (e.g. older data): late flag from this first check-in
-        run('UPDATE attendance SET late=?,source=?,in_ip=? WHERE id=?', status.flagsFor(now, null).late, 'qr', ip, a.id);
-        a.late = status.flagsFor(now, null).late;
+        a.late = status.flagsFor(employeeId, today, now, null).late;
+        run('UPDATE attendance SET late=?,source=?,in_ip=? WHERE id=?', a.late, 'qr', ip, a.id);
       }
       run('INSERT INTO attendance_punches(attendance_id,employee_id,date,in_time,in_ip,in_dist,in_lat,in_lng) VALUES(?,?,?,?,?,?,?,?)', a.id, employeeId, today, now, ip, dist, lat, lng);
       return { id: a.id, kind: 'in', first, late: first ? !!a.late : false };
@@ -102,4 +113,4 @@ function byAttendance(ids: number[]) {
   return m;
 }
 
-export { scan, recompute, setSingle, intervals, byAttendance, secs };
+export { scan, recompute, refreshFlags, setSingle, intervals, byAttendance, secs };

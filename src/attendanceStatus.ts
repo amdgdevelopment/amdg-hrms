@@ -1,7 +1,7 @@
 import { all, setting } from './db';
 import T from './time';
 import type { Attendance, LeaveApplication, Punch } from './types/rows';
-import { workingDaySet, holidaySet } from './leaveCalc';
+import * as schedule from './schedule';
 import * as punchLib from './punches'; // punches imports this file too; both only use each other inside functions
 
 // Status codes used in the monthly register
@@ -21,10 +21,11 @@ function workedHours(a: Attendance | null) {
   return m > 0 ? m / 60 : 0;
 }
 
-// Late / early flags computed from the configured office timings.
-function flagsFor(checkIn: string | null, checkOut: string | null) {
-  const start = T.mins(setting('office_start'));
-  const end = T.mins(setting('office_end'));
+// Late / early flags computed from the person's scheduled timings on that date.
+function flagsFor(employeeId: number, date: string, checkIn: string | null, checkOut: string | null) {
+  const sch = schedule.scheduleFor(employeeId, date);
+  const start = T.mins(sch.start);
+  const end = T.mins(sch.end);
   const grace = Number(setting('grace_minutes')) || 0;
   return {
     late: checkIn && T.mins(checkIn) > start + grace ? 1 : 0,
@@ -43,8 +44,8 @@ function matrix(employeeIds: number[], dates: string[]) {
   const leaves = all<Leave>(
     `SELECT employee_id,from_date,to_date,half_day,days FROM leave_applications
       WHERE status='approved' AND from_date<=? AND to_date>=? AND employee_id IN (${ph})`, to, from, ...employeeIds);
-  const wd = workingDaySet();
-  const hol = holidaySet(from, to);
+  const sch = schedule.load(employeeIds);
+  const holiday = schedule.holidays(employeeIds, from, to);
   const today = T.today();
   const halfHrs = Number(setting('half_day_hours')) || 4;
 
@@ -59,6 +60,8 @@ function matrix(employeeIds: number[], dates: string[]) {
     for (const d of dates) {
       const a = attBy.get(`${id}|${d}`);
       const l = leaveBy.get(`${id}|${d}`);
+      // Not expected to work: a holiday for this person (company or own department), or their weekly off.
+      const off = holiday(id, d) ? 'H' : schedule.worksOn(sch(id, d), d) ? null : 'W';
       let code: Code;
       if (d > today) code = '-';
       else if (a) {
@@ -67,9 +70,8 @@ function matrix(employeeIds: number[], dates: string[]) {
         else if (h !== null && h < halfHrs && (a.check_out || d < today)) code = 'HD';
         else if (a.status === 'Half Day') code = 'HD';
         else code = a.late ? 'LT' : 'P';
-      } else if (l) code = l.half_day ? 'HD' : 'L';
-      else if (hol.has(d)) code = 'H';
-      else if (!wd.has(T.dow(d))) code = 'W';
+      } else if (off) code = off; // a leave spanning a day off does not turn it into a leave day
+      else if (l) code = l.half_day ? 'HD' : 'L';
       else code = 'A';
       m.set(d, { code, att: a || null, leave: l || null, punches: a ? punchMap.get(a.id) || [] : [] });
     }

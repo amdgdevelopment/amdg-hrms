@@ -2,14 +2,18 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { drv, get, all, run, createEmployeeWithUser } from '../db';
+import { drv, get, all, run, tx, createEmployeeWithUser } from '../db';
 import * as A from '../auth';
 import { audit } from '../audit';
-import { flash } from '../util';
+import { flash, intParam } from '../util';
 import * as saas from '../saas';
 import * as mailer from '../mailer';
+import * as verification from '../verification';
 import * as dbCopy from '../dbCopy';
 import * as tenant from '../tenant';
+import * as platformAdmins from '../platformAdmins';
+import * as loginCode from '../loginCode';
+import * as tokens from '../tokens';
 import T from '../time';
 import type { Request, Response } from 'express';
 
@@ -26,21 +30,77 @@ const notFound = (res: Response) => res.status(404).render('error', { title: 'No
 const strong = (pw: string) => pw.length >= 8 && /[A-Za-z]/.test(pw) && /\d/.test(pw);
 
 // ---- sign in
-router.get('/login', (req, res) => (req.platformAdmin ? res.redirect('/platform') : res.render('platform/login', { title: 'Main administrator', error: null, email: '' })));
-router.post('/login', (req, res) => {
+const loginPage = (res: Response, error: string | null, email = '', status = error ? 401 : 200) =>
+  res.status(status).render('platform/login', { title: 'Main administrator', error, email });
+const codePage = (res: Response, a: PlatformAdmin, extra: { error?: string; notice?: string }, status = 200) =>
+  res.status(status).render('platform/code', { title: 'Enter your sign-in code', email: a.email.replace(/^(.).*(@.*)$/, '$1***$2'), error: null, notice: null, ...extra });
+const newSession = (req: Request) => new Promise<boolean>((done) => req.session.regenerate((err) => done(!err)));
+const passwordMark = (a: PlatformAdmin) => crypto.createHash('sha256').update(a.password_hash).digest('hex');
+const NO_SESSION = 'Could not start a session. Please try again.';
+const CODE_ERRORS = {
+  wait: 'A code was requested moments ago. Please wait a minute and try again.',
+  limit: 'Too many codes have been requested. Please try again in an hour.',
+  failed: 'The sign-in code could not be emailed, so you have not been signed in. Please try again. If email is not working, set PLATFORM_2FA=0 on the server and restart.',
+};
+
+async function signIn(req: Request, res: Response, a: PlatformAdmin) {
+  if (!(await newSession(req))) return loginPage(res, NO_SESSION, a.email);
+  req.session.platformId = a.id;
+  audit(req, 'platform_login', 'platform_admin', a.id, { email: a.email });
+  res.redirect('/platform');
+}
+
+router.get('/login', (req, res) => (req.platformAdmin ? res.redirect('/platform') : loginPage(res, null)));
+router.post('/login', async (req, res) => {
   const b = req.body as Form;
   const email = String(b.email || '').trim();
-  const fail = (error: string) => res.status(401).render('platform/login', { title: 'Main administrator', error, email });
-  if (A.tooManyAttempts(req, email)) return fail('Too many failed attempts. Please wait 15 minutes.');
+  if (A.tooManyAttempts(req, email)) return loginPage(res, 'Too many failed attempts. Please wait 15 minutes.', email);
   const a = get<PlatformAdmin>('SELECT * FROM platform_admins WHERE lower(email)=lower(?)', email);
-  if (!a || !bcrypt.compareSync(String(b.password || ''), a.password_hash)) { A.recordFailure(req, email); return fail('Incorrect login details.'); }
+  if (!a || !bcrypt.compareSync(String(b.password || ''), a.password_hash)) { A.recordFailure(req, email); return loginPage(res, 'Incorrect login details.', email); }
+  if (platformAdmins.isDisabled(a.id)) return loginPage(res, 'This account is disabled.', email);
   A.clearFailures(req, email);
-  req.session.regenerate((err) => {
-    if (err) return fail('Could not start a session. Please try again.');
-    req.session.platformId = a.id;
-    tenant.platform(() => audit(req, 'platform_login', 'platform_admin', a.id, { email: a.email }));
-    res.redirect('/platform');
-  });
+  if (!loginCode.required()) return signIn(req, res, a);
+
+  const sent = await loginCode.send(a);
+  // Signing in again soon after keeps the code already sent, with the tries it has left.
+  const earlier = 'error' in sent && sent.error !== 'failed' ? loginCode.live(a.id) : null;
+  const codeId = 'id' in sent ? sent.id : earlier?.id;
+  if (!codeId) return loginPage(res, CODE_ERRORS[(sent as { error: keyof typeof CODE_ERRORS }).error], email);
+  if (!(await newSession(req))) return loginPage(res, NO_SESSION, email);
+  req.session.pending2fa = { adminId: a.id, codeId, pw: passwordMark(a), at: Date.now() };
+  if (earlier) flash(req, 'ok', 'Use the code we already emailed you.');
+  res.redirect('/platform/login/code');
+});
+
+// The account waiting for its code: password accepted recently, and neither changed nor disabled since.
+function waiting(req: Request) {
+  const p = req.session.pending2fa;
+  const a = p && Date.now() - p.at < 30 * 60000 ? platformAdmins.activeById(p.adminId) : null;
+  return a && p && passwordMark(a) === p.pw ? { a, p } : null;
+}
+
+router.get('/login/code', (req, res) => {
+  const w = waiting(req);
+  if (!w) return res.redirect('/platform/login');
+  codePage(res, w.a, {});
+});
+router.post('/login/code', async (req, res) => {
+  const w = waiting(req);
+  if (!w) return res.redirect('/platform/login');
+  const code = String((req.body as Form).code || '').replace(/\s/g, '');
+  if (!/^\d{6}$/.test(code)) return codePage(res, w.a, { error: 'Enter the 6-digit code from the email.' }, 422);
+  const result = loginCode.check(w.p.codeId, w.a.id, code);
+  if (result === 'ok') return signIn(req, res, w.a);
+  audit(req, 'platform_login_code_failed', 'platform_admin', w.a.id, { email: w.a.email });
+  codePage(res, w.a, { error: result === 'wrong' ? 'That code is not correct.' : 'That code can no longer be used. Send a new one.' }, 401);
+});
+router.post('/login/code/resend', async (req, res) => {
+  const w = waiting(req);
+  if (!w) return res.redirect('/platform/login');
+  const sent = await loginCode.send(w.a);
+  if ('error' in sent) return codePage(res, w.a, { error: CODE_ERRORS[sent.error] }, sent.error === 'failed' ? 502 : 429);
+  req.session.pending2fa = { ...w.p, codeId: sent.id };
+  codePage(res, w.a, { notice: 'A new code was sent. The earlier one no longer works.' });
 });
 
 router.use((req, res, next) => {
@@ -66,6 +126,101 @@ router.post('/password', (req, res) => {
   audit(req, 'platform_password_change', 'platform_admin', me.id, {});
   flash(req, 'ok', 'Password updated.');
   res.redirect('/platform');
+});
+
+// ---- change your own email address: confirmed by a link sent to the new one (see recovery.ts)
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const emailTaken = (email: string) => !!get('SELECT 1 FROM platform_admins WHERE lower(email)=lower(?)', email);
+router.post('/account/email', async (req, res) => {
+  const b = req.body as Form;
+  const me = req.platformAdmin!;
+  const email = String(b.email || '').trim();
+  const done = (type: 'ok' | 'err', msg: string) => { flash(req, type, msg); res.redirect('/platform/password'); };
+  const throttle = `email-change:${me.email}`;
+  if (A.tooManyAttempts(req, throttle)) return done('err', 'Too many failed attempts. Please wait 15 minutes.');
+  if (!bcrypt.compareSync(String(b.password || ''), me.password_hash)) { A.recordFailure(req, throttle); return done('err', 'Current password is incorrect.'); }
+  A.clearFailures(req, throttle);
+  if (!EMAIL_RE.test(email) || email.length > 200) return done('err', 'Enter a valid email address.');
+  if (email.toLowerCase() === me.email.toLowerCase()) return done('err', 'That is already your address.');
+  if (emailTaken(email)) return done('err', 'Another main administrator uses that address.');
+  if (!mailer.linksEnabled()) return done('err', 'Changing the address needs email: set SMTP_USER, SMTP_PASS and APP_URL.');
+  const token = tokens.issue({ purpose: 'verify', scope: 'platform', companyId: 0, accountId: me.id }, email, me.password_hash);
+  if (!token) return done('err', 'A link was sent recently. Please wait a while before asking for another (at most 3 an hour).');
+  const sent = await mailer.sendNow({ to: email, subject: 'Confirm your new email address', text: `Hello ${me.name},\n\nUse this link within 60 minutes to make this your main administrator sign-in address:\n${mailer.appUrl()}/platform/confirm-email?token=${token}\n\nIf you did not ask for it, ignore this email.\n` });
+  if (!sent) return done('err', 'The confirmation email could not be sent, so nothing changed. Please try again later.');
+  mailer.send({ to: me.email, subject: 'A change of your email address was requested', text: `Hello ${me.name},\n\nSomeone signed in as you asked to change the main administrator sign-in address to ${email}. It changes only if the link sent there is confirmed.\n\nIf this was not you, change your password now.\n` });
+  audit(req, 'platform_email_change_request', 'platform_admin', me.id, { from: me.email, to: email });
+  done('ok', `A confirmation link was sent to ${email}. Your address changes when you confirm it.`);
+});
+
+// ---- the other main administrators
+type AdminRow = Pick<PlatformAdmin, 'id' | 'name' | 'email' | 'must_change' | 'created_at'> & { disabled_at: string | null };
+router.get('/admins', (req, res) => res.render('platform/admins', {
+  title: 'Administrators', me: req.platformAdmin!.id,
+  admins: all<AdminRow>(`SELECT a.id,a.name,a.email,a.must_change,a.created_at,d.disabled_at FROM platform_admins a
+    LEFT JOIN platform_admin_disabled d ON d.admin_id=a.id ORDER BY a.id`),
+}));
+
+// Sends the temporary password at once (never stored) and says on screen whether it went.
+async function givePassword(req: Request, who: Pick<PlatformAdmin, 'name' | 'email'>, password: string, done: string) {
+  const link = mailer.appUrl() ? `\nSign in: ${mailer.appUrl()}/platform/login` : '';
+  const sent = await mailer.sendNow({ to: who.email, subject: 'Your main administrator password', secret: password, text: `Hello ${who.name},\n\n${done}\n\nLogin: ${who.email}\nTemporary password: ${password}\nYou must change it when you sign in.\n${link}\n` });
+  flash(req, 'ok', `${done} Login: ${who.email} | Temporary password: ${password} (not shown again).${sent ? ' It was also emailed to them.' : ' It was not emailed: pass it on yourself.'}`);
+}
+
+router.post('/admins', async (req, res) => {
+  const b = req.body as Form;
+  const name = String(b.name || '').trim(), email = String(b.email || '').trim();
+  const refuse = (msg: string) => { flash(req, 'err', msg); res.redirect('/platform/admins'); };
+  if (!name || name.length > 100 || !EMAIL_RE.test(email) || email.length > 200) return refuse('Enter a name and a valid email address.');
+  if (emailTaken(email)) return refuse('A main administrator with that email already exists.');
+  const password = tempPassword();
+  const id = Number(run('INSERT INTO platform_admins(name,email,password_hash,must_change,created_at) VALUES(?,?,?,1,?)', name, email, bcrypt.hashSync(password, 10), T.stamp()).lastInsertRowid);
+  audit(req, 'platform_admin_add', 'platform_admin', id, { email });
+  await givePassword(req, { name, email }, password, 'Main administrator added.');
+  res.redirect('/platform/admins');
+});
+
+router.post('/admins/:aid/status', (req, res) => {
+  const status = (req.body as Form).status;
+  const me = req.platformAdmin!;
+  const refuse = (msg: string) => { flash(req, 'err', msg); res.redirect('/platform/admins'); };
+  if (status !== 'active' && status !== 'disabled') return refuse('Choose whether to enable or disable.');
+  const out = tx((): { error: string } | { target: PlatformAdmin } => {
+    drv.lockTx(); // two administrators must not disable each other at the same moment
+    const target = get<PlatformAdmin>('SELECT * FROM platform_admins WHERE id=?', intParam(req.params.aid));
+    if (!target) return { error: 'Administrator not found.' };
+    if (status === 'active') run('DELETE FROM platform_admin_disabled WHERE admin_id=?', target.id);
+    else {
+      if (target.id === me.id) return { error: 'You cannot disable your own account.' };
+      if (platformAdmins.isDisabled(me.id) || !get('SELECT 1 FROM platform_admins a WHERE a.id<>? AND NOT EXISTS (SELECT 1 FROM platform_admin_disabled d WHERE d.admin_id=a.id)', target.id)) {
+        return { error: 'At least one main administrator must stay active.' };
+      }
+      run('INSERT OR IGNORE INTO platform_admin_disabled(admin_id,disabled_by,disabled_at) VALUES(?,?,?)', target.id, me.id, T.stamp());
+      A.dropPlatformSessions(target.id, '');
+      loginCode.cancel(target.id);
+    }
+    return { target };
+  });
+  if ('error' in out) return refuse(out.error);
+  audit(req, status === 'active' ? 'platform_admin_enable' : 'platform_admin_disable', 'platform_admin', out.target.id, { email: out.target.email });
+  flash(req, 'ok', `${out.target.name} is now ${status}.`);
+  res.redirect('/platform/admins');
+});
+
+router.post('/admins/:aid/reset', async (req, res) => {
+  const target = get<PlatformAdmin>('SELECT * FROM platform_admins WHERE id=?', intParam(req.params.aid));
+  const refuse = (msg: string) => { flash(req, 'err', msg); res.redirect('/platform/admins'); };
+  if (!target) return refuse('Administrator not found.');
+  if (target.id === req.platformAdmin!.id) return refuse('Change your own password on the Password page.');
+  if (platformAdmins.isDisabled(target.id)) return refuse('Enable the account before resetting its password.');
+  const password = tempPassword();
+  run('UPDATE platform_admins SET password_hash=?,must_change=1 WHERE id=?', bcrypt.hashSync(password, 10), target.id);
+  A.dropPlatformSessions(target.id, '');
+  loginCode.cancel(target.id);
+  audit(req, 'platform_admin_reset', 'platform_admin', target.id, { email: target.email });
+  await givePassword(req, target, password, `Password reset for ${target.name}.`);
+  res.redirect('/platform/admins');
 });
 
 // ---- leave support mode
@@ -113,7 +268,7 @@ const back = (req: Request) => `/platform/companies/${req.target!.id}`;
 const admins = (c: Company) => tenant.runAs(c, () => all<User & { name: string; email: string | null; mobile: string | null; emp_code: string }>(`SELECT u.id,u.status,u.last_login,e.name,e.email,e.mobile,e.emp_code FROM users u JOIN employees e ON e.id=u.employee_id WHERE u.role='admin' ORDER BY u.id`));
 
 router.get('/companies/:id', (req, res) => {
-  res.render('platform/company', { title: req.target!.name, c: overview(req.target!), plans: saas.plans(), admins: admins(req.target!), payments: saas.payments(req.target!.id) });
+  res.render('platform/company', { title: req.target!.name, c: overview(req.target!), plans: saas.plans(), admins: admins(req.target!), payments: saas.payments(req.target!.id), unverified: verification.unverified(req.target!.id) });
 });
 
 router.post('/companies/:id/status', (req, res) => {
@@ -122,6 +277,15 @@ router.post('/companies/:id/status', (req, res) => {
   audit(req, 'company_status', 'company', req.target!.id, { status });
   mailer.send({ to: req.target!.contact_email, subject: `${req.target!.name}: account ${status === 'suspended' ? 'suspended' : 'reactivated'}`, text: `Hello ${req.target!.contact_name || ''},\n\nThe HR portal account for ${req.target!.name} has been ${status === 'suspended' ? 'suspended. Please contact us' : 'reactivated'}.\n` });
   flash(req, 'ok', `Company ${status === 'suspended' ? 'suspended. Its staff can no longer use the portal' : 'reactivated'}.`);
+  res.redirect(back(req));
+});
+
+// Confirms a company's email address by hand, for when the link never arrived.
+router.post('/companies/:id/verify', (req, res) => {
+  if (verification.markVerified(req.target!.id)) {
+    audit(req, 'company_verify', 'company', req.target!.id, { slug: req.target!.slug });
+    flash(req, 'ok', 'Email address marked as verified.');
+  } else flash(req, 'ok', 'This company does not need verification.');
   res.redirect(back(req));
 });
 

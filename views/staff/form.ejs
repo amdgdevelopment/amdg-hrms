@@ -4,7 +4,7 @@
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <div class="form-grid">
     <div class="field"><label>Full name *</label><input name="name" value="<%= emp.name || '' %>" required></div>
-    <div class="field"><label>Employee ID</label><input value="<%= isNew ? 'Generated automatically' : emp.emp_code %>" disabled></div>
+    <% if (isNew) { %><div class="field"><label>Employee ID</label><input value="Generated automatically" disabled></div><% } else { %><div class="field"><label for="emp-code">Employee ID</label><input id="emp-code" name="emp_code" value="<%= emp.emp_code %>" maxlength="20" required autocomplete="off" spellcheck="false" aria-describedby="emp-code-hint"><div class="hint" id="emp-code-hint">Up to 20 letters or numbers; hyphens, dots and underscores inside. Also works for sign in. After a change, print their ID card again.</div></div><% } %>
     <div class="field"><label>Email</label><input type="email" name="email" value="<%= emp.email || '' %>"><div class="hint">Used to sign in.</div></div>
     <div class="field"><label>Mobile</label><input name="mobile" value="<%= emp.mobile || '' %>" inputmode="tel"><div class="hint">Also works for sign in. Email or mobile is required.</div></div>
     <div class="field"><label>Department</label><select name="department_id"><option value="">–</option><% departments.forEach((d) => { %><option value="<%= d.id %>" <%= String(emp.department_id) === String(d.id) ? 'selected' : '' %>><%= d.name %></option><% }) %></select></div>
