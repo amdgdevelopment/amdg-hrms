@@ -22,15 +22,96 @@ Do **not** use it on a real deployment.
 
 The address itself (`/`) shows a public homepage that explains the portal and lists the active plans.
 
+## What is new
+
+- **Plan cards.** Plans show as side-scrolling cards with price, original price, saving and features.
+- **Plan requests.** A company asks for a plan; the super admin collects payment and approves it.
+- **Features per plan.** The super admin chooses which parts of the portal each plan includes.
+- **Super admin dashboard.** Graphs, finance statements and a list of users across all companies.
+- **Export.** Attendance and reports as Excel, CSV or PDF; finance statements too.
+- **Import.** Attendance from CSV or Excel; past payments for the super admin.
+- **Less email.** Only new announcements and approved leave, plus account and security messages.
+- **Sign-ins and billing periods.** Administration sees each person's sign-ins and sign-outs per day; a plan can be sold monthly, quarterly or annually.
+
 ## Who does what
 
-| Who | Signs in at | Does |
+| Who | Signs in at | In short |
 |---|---|---|
-| Main administrator | `/platform` | companies, plans, payments, company administrators, support access |
-| Company administrator | `/login` with the company code | staff, settings, office location, attendance, leave |
-| Staff | `/login` with the company code | own profile, attendance, leave |
+| Super admin (main administrator) | `/platform` | runs the platform: companies, plans, payments, finance |
+| Administration (company administrator) | `/login` with the company code | runs one company: staff, settings, attendance, leave |
+| Director | `/login` with the company code | oversees staff and attendance, approves leave |
+| Asst. Director | `/login` with the company code | oversees staff and attendance, recommends leave |
+| Staff | `/login` with the company code | own profile, attendance and leave |
 
-Each company's data is kept apart: its own SQLite file, or its own Postgres schema.
+Each company's data is kept apart: its own SQLite file, or its own Postgres schema. A job title (designation) does not
+change what someone can do; only the role does.
+
+### Super admin
+
+| Page | What it is for |
+|---|---|
+| Companies | add, suspend or reactivate a company; change its plan or dates; record a payment; add or reset its administrators |
+| Plans | add, edit, order or hide plan cards; set price, original price, staff limit, features and included modules |
+| Plan requests | approve (choose monthly, quarterly or annual, and the amount) or reject a company's request; set the contact email and phone shown to companies |
+| Dashboard | company counts, collections, pending requests, renewals due, graphs |
+| Finance | collections by month, quarter, financial year (April to March), company and plan; export; import past payments, with undo |
+| Users | read-only list of every company's users, with search, filters and sorting |
+| Administrators, Email, Database | other super admins, test email, copy to another database |
+
+**Support access** (from a company's page) lets the super admin manage that company's staff, settings and location as
+its administrator; the company's audit log records the super admin's email. Finance figures cover subscription payments
+only: the portal keeps no expenses or payroll. A recorded payment cannot be edited; only an imported batch can be undone.
+
+### Administration (company administrator)
+
+- **Staff:** add, edit, disable or delete people; set roles and work schedules; upload documents; reset passwords.
+- **Attendance:** show the check-in / check-out QR, see and correct records, review correction requests, export, and
+  import from CSV or Excel.
+- **Leave:** see all applications, override a decision, cancel or delete, and approve a Director's leave.
+- **Company:** calendar and holidays, announcements, office timings and location, leave types, permissions, Google
+  Sheet, audit log.
+- **Subscription:** see the current plan and payments, and request a plan (also after it expires).
+
+### Director
+
+- View staff records and everyone's attendance.
+- Approve, reject or ask for clarification on leave, including an Asst. Director's.
+- View reports and export them (switchable in *Settings → Permissions*).
+- Mark own attendance, apply for leave, open the ID card, directory, calendar and announcements.
+
+### Asst. Director
+
+- View staff records and everyone's attendance.
+- Recommend or decide leave, as set by the leave workflow in *Settings*.
+- View reports. Export is off unless Administration switches it on.
+- Mark own attendance, apply for leave, open the ID card, directory, calendar and announcements.
+
+### Staff
+
+- Mark attendance by scanning the office QR; see own attendance and ask for a correction.
+- Apply for leave, follow its status, answer a clarification and cancel it.
+- Update own mobile number, address, emergency contact and photo; open the ID card.
+- See the directory, calendar, announcements and notifications.
+- Export own attendance and leave (switchable in *Settings → Permissions*).
+
+### Side by side
+
+| | Administration | Director | Asst. Director | Staff |
+|---|---|---|---|---|
+| Staff records | full | view | view | own profile |
+| Attendance | all, manual correction, import | all | all | own |
+| Leave approval | override / manage | yes | yes | – |
+| Announcements | post and delete | view | view | view |
+| Calendar | manage | view | view | view |
+| Export (default) | yes | yes | off | own records |
+| Settings, permissions, audit, subscription | full | – | – | – |
+
+**Leave workflow:** by default the Asst. Director recommends and the Director decides (the Director may also decide
+directly); *Settings* can let either one decide. An Asst. Director's leave goes to the Director, a Director's to
+Administration, and Administration's own to the Director or Asst. Director. Administration can override any other
+person's application. Nobody approves their own leave.
+
+A part of the portal that the company's plan does not include is hidden from every role.
 
 ### A new company
 
@@ -42,7 +123,7 @@ Each company's data is kept apart: its own SQLite file, or its own Postgres sche
 
 Set `ALLOW_SIGNUP=0` to close public registration; the main administrator then adds companies.
 
-### Main administrator
+### Super admin sign-in and accounts
 
 Change the password at first sign-in.
 
@@ -53,10 +134,6 @@ Change the password at first sign-in.
   new address (valid 1 hour) is confirmed. The old address is told, and other sessions are signed out.
 - **Other main administrators** (*Administrators*): add, reset a password, disable or enable. A disabled account is
   signed out and can neither sign in nor reset its password. You cannot disable yourself.
-
-Open a company to suspend or reactivate it, change its plan or dates, record a
-payment, or add and reset its administrators. **Support access** lets you manage that company's staff, settings and
-location as its administrator; the company's audit log records your email.
 
 ## Subscriptions
 
@@ -241,26 +318,19 @@ The same code runs on Vercel with a hosted Postgres instead of the local files:
 
 1. Push the repo to GitHub and import it in Vercel (framework: *Other*; `vercel.json` sets the build
    command, `npm run build`).
-2. **Storage → Create → Neon (Postgres)** and connect it to the project. This adds `DATABASE_URL`.
-3. Add the variables from `.env.example`: `SESSION_SECRET`, `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD`,
-   `SMTP_USER`, `SMTP_PASS`, `APP_URL`, `TZ_NAME`.
+2. Create a **Supabase** project. Under **Connect**, copy the **Session pooler** connection string (port 5432) and put
+   your database password in it.
+3. In Vercel add it as `DATABASE_URL`, with the variables from `.env.example`: `SESSION_SECRET`,
+   `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD`, `SMTP_USER`, `SMTP_PASS`, `APP_URL`, `TZ_NAME`.
 4. Deploy. The first start creates the tables and the main administrator.
+
+**Do not use Supabase's Transaction pooler (port 6543).** The portal selects each company's schema for the whole
+database session, which that pooler does not keep, so one company could see another's data. If you connected Supabase
+through Vercel's integration, its `POSTGRES_URL` usually points at port 6543: set `DATABASE_URL` yourself, which
+takes priority.
 
 Uploads are stored in the database and limited to 4 MB. Vercel has no always-running process: set up
 *Timed reminders on Vercel* (above) for reminders and retries of queued email.
-
-## Roles inside a company (Designation is just a job title)
-
-| | Administration | Director | Asst. Director | Staff |
-|---|---|---|---|---|
-| Staff records | full | view | view | own profile |
-| Attendance | all, manual correction | all | all | own |
-| Leave approval | override / manage | yes | yes | – |
-| Calendar | manage | view | view | view |
-| Settings, permissions, audit | full | – | – | – |
-
-Export / report rights for Director, Assistant Director and Staff are switchable in *Settings → Permissions*.
-Leave workflow is switchable in *Settings*: Assistant Director → Director (default) or either one.
 
 ## Data and security
 
@@ -274,6 +344,7 @@ Leave workflow is switchable in *Settings*: Assistant Director → Director (def
 ## Not included yet
 
 - Online payments.
+- PDF import (PDF is export only).
 - More than one office location per company.
 - Moving data from an older single-company install.
 
