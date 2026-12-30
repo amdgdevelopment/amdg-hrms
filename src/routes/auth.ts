@@ -46,6 +46,11 @@ router.post('/login', (req, res) => {
 });
 
 router.post('/logout', (req, res) => {
+  // A main administrator in support mode is signing out of the platform: the company's sign-in history is not theirs.
+  if (req.platformAdmin) {
+    const { id, email } = req.platformAdmin;
+    tenant.platform(() => audit(req, 'platform_logout', 'platform_admin', id, { email }));
+  } else if (req.user) audit(req, 'logout', 'user', req.user.id, {});
   req.session.destroy(() => res.redirect('/login'));
 });
 

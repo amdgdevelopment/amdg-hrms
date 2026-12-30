@@ -99,7 +99,7 @@ class Client {
   r = await admin.post('/account/password', { current: 'Admin@12345', next: 'Admin@54321x', confirm: 'Admin@54321x' });
   ok(r.status === 302 && r.loc === '/', 'admin changed password');
   r = await admin.get('/'); ok(/class="logo-img" src="\/static\/img\/logo-emblem\.png"/.test(r.t), 'sidebar shows the logo');
-  for (const p of ['/', '/staff', '/staff?q=ravi', '/staff/new', '/staff/1', '/staff/4', '/attendance', '/attendance/session', '/attendance/manual', '/corrections', '/leave/approvals', '/leave/approvals?tab=all', '/leave', '/leave/apply', '/calendar', '/calendar?view=week', '/calendar?view=day', '/announcements', '/reports', '/settings', '/audit', '/audit?q=login', '/directory', '/directory?q=a', '/notifications', '/idcard', '/scan']) {
+  for (const p of ['/', '/staff', '/staff?q=ravi', '/staff/new', '/staff/1', '/staff/4', '/attendance', '/attendance/session', '/attendance/manual', '/corrections', '/leave/approvals', '/leave/approvals?tab=all', '/leave', '/leave/apply', '/calendar', '/calendar?view=week', '/calendar?view=day', '/announcements', '/reports', '/settings', '/audit', '/audit?q=login', '/audit/sign-ins', '/directory', '/directory?q=a', '/notifications', '/idcard', '/scan']) {
     r = await admin.get(p); ok(r.status === 200, `admin GET ${p} -> ${r.status}`);
     if (r.status !== 200) console.log('     ', (/<p>([^<]*)<\/p>/.exec(r.t) || [])[1]);
   }
@@ -678,6 +678,42 @@ class Client {
     await admin.get(`/staff/${five}`);
     r = await admin.post(`/staff/${five}/delete`, { confirm: codeOf(five), reason: 'schedule test' });
     ok(r.status === 302 && !dbm.get('SELECT 1 FROM employees WHERE id=?', five) && rowsOf(five) === 0 && total() === before - 1, 'staff with a schedule can be deleted');
+  }
+
+  // ---------- sign-ins and sign-outs per day
+  {
+    // The route's data is read from what it hands to the page.
+    type SignIn = { emp_code: string; name: string; role: string; logins: number; logouts: number };
+    let page: { date: string; rows: SignIn[] } | undefined;
+    const render = app.response.render;
+    app.response.render = function (this: typeof app.response, view: string, options?: object) {
+      if (view === 'settings/signins') page = options as typeof page;
+      return (render as (v: string, o?: object) => void).call(this, view, options);
+    } as typeof render;
+    const boss = C(); await boss.login('admin@amdghr.local', 'Admin@54321x');
+    const counted = dbm.createEmployeeWithUser({ name: 'Counted Person', email: 'counted@amdghr.local', role: 'staff', password: 'Count@12345', mustChange: 0 });
+    const quiet = dbm.createEmployeeWithUser({ name: 'Quiet Person', email: 'quiet@amdghr.local', role: 'staff', password: 'Count@12345', mustChange: 0 });
+    const code = (id: number) => dbm.get<Cols>('SELECT emp_code FROM employees WHERE id=?', id)!.emp_code;
+    const read = async (query = '') => { page = undefined; await boss.get('/audit/sign-ins' + query); return page!; };
+    const of = async (id: number, query = '') => { const row = (await read(query)).rows.find((x) => x.emp_code === code(id)); return row ? `${row.logins}/${row.logouts}` : 'absent'; };
+    ok(await of(counted) === '0/0', 'sign-ins list shows active people with no entries as zero');
+    const c = C();
+    for (let i = 0; i < 2; i++) { await c.login('counted@amdghr.local', 'Count@12345'); await c.post('/logout'); }
+    await c.post('/logout'); // signed out already
+    await c.login('counted@amdghr.local', 'Count@12345');
+    ok(await of(counted) === '3/2', `sign-ins and sign-outs are counted, a repeated sign-out adds nothing (${await of(counted)})`);
+    ok(await of(quiet) === '0/0', 'and belong to that person only');
+    const codes = (await read()).rows.map((x) => x.emp_code);
+    ok(codes.join() === [...codes].sort().join() && page!.date === T.today(), 'the list is for today, in Employee ID order');
+    const uid = dbm.get<Cols>('SELECT id FROM users WHERE employee_id=?', counted)!.id;
+    dbm.run("INSERT INTO audit_logs(user_id,action,entity,entity_id,created_at) VALUES(?,'login','user',?,'2020-01-01 09:00:00')", uid, uid);
+    ok(await of(counted, '?date=2020-01-01') === '1/0' && page!.date === '2020-01-01' && await of(counted) === '3/2', 'the date filter counts that day only');
+    ok((await read('?date=nonsense')).date === T.today() && (await read("?date=2020-01-01'&date=x")).date === T.today(), 'a bad date means today');
+    dbm.run("UPDATE users SET status='inactive' WHERE employee_id IN (?,?)", counted, quiet);
+    ok(await of(counted) === '3/2' && await of(quiet) === 'absent', 'inactive people appear only for a day they have an entry');
+    const s = C(); await s.login('meena@amdghr.local', 'Meena@54321');
+    ok((await s.get('/audit/sign-ins')).status === 403, 'staff cannot open the sign-ins list');
+    app.response.render = render;
   }
 
   // ---------- clear test data (runs last: it wipes data)

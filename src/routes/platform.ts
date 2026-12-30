@@ -113,7 +113,11 @@ router.use((req, res, next) => {
 });
 router.use(platformReports); // dashboard, finance, users: behind the same sign-in
 
-router.post('/logout', (req, res) => req.session.destroy(() => res.redirect('/platform/login')));
+router.post('/logout', (req, res) => {
+  const me = req.platformAdmin!; // the sign-in gate above lets nobody else through
+  audit(req, 'platform_logout', 'platform_admin', me.id, { email: me.email });
+  req.session.destroy(() => res.redirect('/platform/login'));
+});
 
 router.get('/password', (req, res) => res.render('platform/password', { title: 'Change password', error: null }));
 router.post('/password', (req, res) => {

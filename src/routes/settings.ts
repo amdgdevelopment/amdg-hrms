@@ -193,4 +193,21 @@ router.get('/audit', admin, (req, res) => {
   res.render('settings/audit', { title: 'Audit log', rows, q, action, page, pages: Math.max(1, Math.ceil(total / 50)), actions: all<AuditLog>('SELECT DISTINCT action FROM audit_logs ORDER BY action').map((r) => r.action) });
 });
 
+// ---- sign-ins: how often each person signed in and out on one day
+type SignIns = { emp_code: string; name: string; role: string; logins: number; logouts: number };
+router.get('/audit/sign-ins', admin, (req, res) => {
+  const asked = one(req.query.date);
+  const date = T.isDate(asked) ? asked : T.today();
+  const rows = all<SignIns>(
+    `SELECT e.emp_code, e.name, u.role,
+            COUNT(CASE WHEN a.action='login' THEN 1 END) logins,
+            COUNT(CASE WHEN a.action='logout' THEN 1 END) logouts
+       FROM users u JOIN employees e ON e.id=u.employee_id
+       LEFT JOIN audit_logs a ON a.user_id=u.id AND a.action IN ('login','logout') AND a.created_at LIKE ?
+      GROUP BY u.id, u.role, u.status, e.emp_code, e.name
+     HAVING u.status='active' OR COUNT(a.id)>0
+      ORDER BY e.emp_code`, `${date}%`);
+  res.render('settings/signins', { title: 'Sign-ins', date, rows });
+});
+
 export default router;

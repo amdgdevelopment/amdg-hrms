@@ -1,0 +1,13 @@
+<%- include('../partials/head') %>
+<p><a class="btn alt sm" href="/audit">‹ Audit log</a></p>
+<form class="filters" method="get" action="/audit/sign-ins">
+  <div><label for="date">Date</label><input id="date" type="date" name="date" value="<%= date %>" required></div>
+  <button class="btn" type="submit">Show</button>
+</form>
+<p class="mute">Logouts counts use of the Sign out button. A session that expires or is ended by an administrator is not counted.</p>
+<div class="card flat"><div class="tbl-wrap"><table class="pin-name">
+  <tr><th>Emp ID</th><th>Name</th><th>Role</th><th class="num">Logins</th><th class="num">Logouts</th></tr>
+  <% rows.forEach((r) => { %><tr><td style="white-space:nowrap"><%= r.emp_code %></td><td><%= r.name %></td><td><%= roleLabel[r.role] %></td><td class="num"><%= r.logins %></td><td class="num"><%= r.logouts %></td></tr><% }) %>
+  <% if (!rows.length) { %><tr><td colspan="5" class="empty">Nobody to show for <%= T.fmtDate(date) %>.</td></tr><% } %>
+</table></div></div>
+<%- include('../partials/foot') %>
