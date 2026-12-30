@@ -1,4 +1,5 @@
 <%- include('partials/head') %>
+<% const billed = (n) => ({ 1: 'Monthly', 3: 'Quarterly', 12: 'Annual' })[n] || n + ' months'; %>
 <div class="card">
   <h2><%= c.name %></h2>
   <dl class="kv">
@@ -12,7 +13,7 @@
 <% if (pending) { %>
 <div class="card pending">
   <h2>Request waiting for approval</h2>
-  <p><b><%= pending.plan %></b> for <%= pending.months %> month(s), sent <%= T.fmtStamp(pending.created_at) %>. The plan starts once payment is received and the request is approved.</p>
+  <p><b><%= pending.plan %></b>, <%= billed(pending.months) %> billing, sent <%= T.fmtStamp(pending.created_at) %>. The plan starts once payment is received and the request is approved.</p>
   <% if (pending.note) { %><p class="mute">Note: <%= pending.note %></p><% } %>
   <form method="post" action="/billing/request/cancel" data-confirm="Cancel this request?"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn alt" type="submit">Cancel request</button></form>
 </div>
@@ -25,13 +26,13 @@
 <% if (requests.length) { %>
 <div class="card">
   <h2>Your requests</h2>
-  <div class="tbl-wrap"><table><tr><th>Sent</th><th>Plan</th><th class="num">Months</th><th>Status</th><th>Note</th></tr>
-    <% requests.forEach((r) => { %><tr><td><%= T.fmtDate(r.created_at) %></td><td><%= r.plan %></td><td class="num"><%= r.months %></td><td><span class="badge <%= r.status === 'approved' ? 'b-ok' : r.status === 'pending' ? 'b-warn' : r.status === 'rejected' ? 'b-err' : '' %>"><%= r.status %></span></td><td><%= r.note || '' %></td></tr><% }) %></table></div>
+  <div class="tbl-wrap"><table><tr><th>Sent</th><th>Plan</th><th>Billing</th><th>Status</th><th>Note</th></tr>
+    <% requests.forEach((r) => { %><tr><td><%= T.fmtDate(r.created_at) %></td><td><%= r.plan %></td><td><%= billed(r.months) %></td><td><span class="badge <%= r.status === 'approved' ? 'b-ok' : r.status === 'pending' ? 'b-warn' : r.status === 'rejected' ? 'b-err' : '' %>"><%= r.status %></span></td><td><%= r.note || '' %></td></tr><% }) %></table></div>
 </div>
 <% } %>
 <div class="card">
   <h2>Payments</h2>
-  <% if (!payments.length) { %><p class="mute">No payments recorded yet.</p><% } else { %><div class="tbl-wrap"><table><tr><th>Date</th><th>Plan</th><th class="num">Months</th><th class="num">Amount</th><th>Paid until</th></tr>
-    <% payments.forEach((p) => { %><tr><td><%= T.fmtDate(p.created_at.slice(0, 10)) %></td><td><%= p.plan %></td><td class="num"><%= p.months %></td><td class="num">₹<%= Number(p.amount).toLocaleString('en-IN') %></td><td><%= T.fmtDate(p.paid_until) %></td></tr><% }) %></table></div><% } %>
+  <% if (!payments.length) { %><p class="mute">No payments recorded yet.</p><% } else { %><div class="tbl-wrap"><table><tr><th>Date</th><th>Plan</th><th>Billing</th><th class="num">Amount</th><th>Paid until</th></tr>
+    <% payments.forEach((p) => { %><tr><td><%= T.fmtDate(p.created_at.slice(0, 10)) %></td><td><%= p.plan %></td><td><%= billed(p.months) %></td><td class="num">₹<%= Number(p.amount).toLocaleString('en-IN') %></td><td><%= T.fmtDate(p.paid_until) %></td></tr><% }) %></table></div><% } %>
 </div>
 <%- include('partials/foot') %>

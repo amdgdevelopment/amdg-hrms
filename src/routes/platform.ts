@@ -276,7 +276,7 @@ const back = (req: Request) => `/platform/companies/${req.target!.id}`;
 const admins = (c: Company) => tenant.runAs(c, () => all<User & { name: string; email: string | null; mobile: string | null; emp_code: string }>(`SELECT u.id,u.status,u.last_login,e.name,e.email,e.mobile,e.emp_code FROM users u JOIN employees e ON e.id=u.employee_id WHERE u.role='admin' ORDER BY u.id`));
 
 router.get('/companies/:id', (req, res) => {
-  res.render('platform/company', { title: req.target!.name, c: overview(req.target!), plans: saas.plans(), admins: admins(req.target!), payments: saas.payments(req.target!.id), unverified: verification.unverified(req.target!.id) });
+  res.render('platform/company', { title: req.target!.name, c: overview(req.target!), plans: saas.plans().map((p) => ({ ...p, periods: saas.periodsOf(p) })), admins: admins(req.target!), payments: saas.payments(req.target!.id), unverified: verification.unverified(req.target!.id) });
 });
 
 router.post('/companies/:id/status', (req, res) => {
@@ -311,8 +311,8 @@ router.post('/companies/:id/subscription', (req, res) => {
 router.post('/companies/:id/payment', (req, res) => {
   const b = req.body as Form;
   const plan = saas.planById(b.plan_id);
-  const months = Number(b.months), amount = Number(b.amount);
-  if (!plan || !Number.isInteger(months) || months < 1 || months > 36 || !Number.isFinite(amount) || amount < 0) { flash(req, 'err', 'Enter a plan, 1–36 months and the amount received.'); return res.redirect(back(req)); }
+  const months = saas.periodMonths(b), amount = Number(b.amount);
+  if (!plan || !months || saas.priceFor(plan, months) === null || !String(b.amount ?? '').trim() || !Number.isFinite(amount) || amount < 0 || amount > 1e9) { flash(req, 'err', 'Enter a plan, a billing period it offers and the amount received.'); return res.redirect(back(req)); }
   const until = saas.recordPayment(req.target!, { planId: plan.id, months, amount, note: String(b.note || '').trim(), by: req.platformAdmin!.email });
   audit(req, 'payment_record', 'company', req.target!.id, { plan: plan.name, months, amount, until });
   flash(req, 'ok', `Payment recorded. Paid until ${T.fmtDate(until)}.`);
@@ -401,7 +401,14 @@ router.get('/plans', (req, res) => {
 });
 function planFields(b: Form): [string, number, number] | null {
   const name = String(b.name || '').trim(), max = Number(b.max_staff), price = Number(b.price_month);
-  return name && name.length <= 60 && Number.isInteger(max) && max > 0 && max <= 1000000 && Number.isFinite(price) && price >= 0 && price <= 1e9 ? [name, max, price] : null;
+  return name && name.length <= 60 && String(b.price_month ?? '').trim() &&Number.isInteger(max) && max > 0 && max <= 1000000 && Number.isFinite(price) && price >= 0 && price <= 1e9 ? [name, max, price] : null;
+}
+// The quarterly and annual prices. Empty means the plan is not sold that way; a field that was not sent keeps its value.
+function periodPrices(b: Form, planId: number): { error: string } | { values: [number | null, number | null] } {
+  const now = planId ? saas.planById(planId) : null;
+  const read = (sent: string | undefined, stored: number | null | undefined) => (sent === undefined ? stored ?? null : String(sent).trim() ? Number(sent) : null);
+  const values: [number | null, number | null] = [read(b.price_quarter, now?.price_quarter), read(b.price_year, now?.price_year)];
+  return values.every((v) => v === null || (Number.isFinite(v) && v >= 0 && v <= 1e9)) ? { values } : { error: 'Enter valid quarterly and annual prices, or leave them empty.' };
 }
 // The card fields. A field that was not sent keeps its stored value. Returns a message when something is wrong.
 type PlanForm = Form & { modules?: string | string[] };
@@ -440,28 +447,35 @@ router.post(['/plans', '/plans/:planId'], (req, res) => {
   if (get('SELECT 1 FROM plans WHERE lower(name)=lower(?) AND id<>?', f[0], planId)) return done('err', 'A plan with that name exists.');
   const card = cardFields(b, planId);
   if ('error' in card) return done('err', card.error);
+  const longer = periodPrices(b, planId);
+  if ('error' in longer) return done('err', longer.error);
   const id = tx(() => {
     let saved = planId;
     if (planId) run('UPDATE plans SET name=?,max_staff=?,price_month=?,active=? WHERE id=?', ...f, b.active ? 1 : 0, planId);
     else saved = Number(run('INSERT INTO plans(name,max_staff,price_month) VALUES(?,?,?)', ...f).lastInsertRowid);
     run(`INSERT INTO plan_details(plan_id,tagline,original_price,features,disabled_modules,sort_order) VALUES(?,?,?,?,?,?)
       ON CONFLICT(plan_id) DO UPDATE SET tagline=excluded.tagline,original_price=excluded.original_price,features=excluded.features,disabled_modules=excluded.disabled_modules,sort_order=excluded.sort_order`, saved, ...card.values);
+    run(`INSERT INTO plan_prices(plan_id,price_quarter,price_year) VALUES(?,?,?)
+      ON CONFLICT(plan_id) DO UPDATE SET price_quarter=excluded.price_quarter,price_year=excluded.price_year`, saved, ...longer.values);
     return saved;
   });
-  audit(req, 'plan_save', 'plan', id, { name: f[0], max_staff: f[1], price_month: f[2], disabled_modules: card.values[3] });
+  audit(req, 'plan_save', 'plan', id, { name: f[0], max_staff: f[1], price_month: f[2], price_quarter: longer.values[0], price_year: longer.values[1], disabled_modules: card.values[3] });
   done('ok', 'Plan saved.');
 });
 
 // ---- plan requests: approved by hand once the money has arrived
-type RequestRow = PlanRequest & { company: string; slug: string; plan: string; price_month: number; max_staff: number };
+type RequestRow = PlanRequest & { company: string; slug: string; plan: string; price_month: number; price_quarter: number | null; price_year: number | null; max_staff: number };
 router.get('/requests', (req, res) => {
   const rows = all<RequestRow>(
-    `SELECT r.*, c.name company, c.slug, p.name plan, p.price_month, p.max_staff FROM plan_requests r
-       JOIN companies c ON c.id=r.company_id JOIN plans p ON p.id=r.plan_id
+    `SELECT r.*, c.name company, c.slug, p.name plan, p.price_month, p.max_staff, x.price_quarter, x.price_year FROM plan_requests r
+       JOIN companies c ON c.id=r.company_id JOIN plans p ON p.id=r.plan_id LEFT JOIN plan_prices x ON x.plan_id=p.id
       ORDER BY CASE WHEN r.status='pending' THEN 0 ELSE 1 END, r.id DESC LIMIT 200`)
     .map((r) => {
       const c = r.status === 'pending' ? saas.companyById(r.company_id)! : null;
-      return { ...r, state: c ? saas.state(c) : null, used: c ? saas.activeStaff(c) : null, suggested_amount: Math.round(r.price_month * r.months * 100) / 100 };
+      // The period asked for is preselected; if the plan no longer offers it (or an old request asked for other months), monthly is.
+      const periods = saas.periodsOf(r);
+      const chosen = periods.find((p) => p.months === r.months) || periods[0]!;
+      return { ...r, state: c ? saas.state(c) : null, used: c ? saas.activeStaff(c) : null, periods, period: chosen.key, suggested_amount: chosen.price };
     });
   res.render('platform/requests', { title: 'Plan requests', rows, sales: saas.contacts() });
 });
@@ -470,8 +484,10 @@ router.post('/requests/:rid/approve', (req, res) => {
   const b = req.body as Form;
   const done = (type: 'ok' | 'err', msg: string) => { flash(req, type, msg); res.redirect('/platform/requests'); };
   const id = intParam(req.params.rid);
-  const months = Number(b.months), amount = Number(b.amount);
-  if (!String(b.amount ?? '').trim() || !Number.isInteger(months) || months < 1 || months > 36 || !Number.isFinite(amount) || amount < 0 || amount > 1e9) return done('err', 'Enter 1–36 months and the amount received.');
+  const months = saas.periodMonths(b), amount = Number(b.amount);
+  if (!String(b.amount ?? '').trim() || !months || !Number.isFinite(amount) || amount < 0 || amount > 1e9) return done('err', 'Choose monthly, quarterly or annual and enter the amount received.');
+  const asked = get<PlanRequest>('SELECT * FROM plan_requests WHERE id=?', id);
+  if (asked && saas.priceFor(saas.planById(asked.plan_id)!, months) === null) return done('err', 'That plan is not sold for this period. Choose another one.');
   const note = String(b.note || '').trim().slice(0, 500);
   // Claiming the request and recording the payment happen together, so it can never be paid twice.
   const out = tx(() => {

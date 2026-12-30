@@ -34,9 +34,9 @@ router.post('/billing/request', admin, (req, res) => {
   const b = req.body as Form;
   const refuse = (msg: string) => { flash(req, 'err', msg); res.redirect('/billing'); };
   const plan = saas.planById(b.plan_id);
-  const months = Number(b.months || 1), note = String(b.note || '').trim();
+  const months = saas.periodMonths({ ...b, months: b.months || '1' }), note = String(b.note || '').trim();
   if (!plan || !plan.active) return refuse('Choose one of the offered plans.');
-  if (!Number.isInteger(months) || months < 1 || months > 36) return refuse('Choose between 1 and 36 months.');
+  if (!months || saas.priceFor(plan, months) === null) return refuse('Choose a billing period that this plan offers.');
   if (note.length > 500) return refuse('The note can be at most 500 characters.');
   const companyId = req.company!.id;
   const by = req.support ? req.platformAdmin!.email : req.user!.email || req.user!.name;

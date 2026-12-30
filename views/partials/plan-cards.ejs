@@ -14,6 +14,7 @@
         <% if (p.original_price) { %><s><span class="sr">Original price </span><%= money(p.original_price) %></s><% } %>
         <p><b><%= money(p.price_month) %></b> <span>per month</span></p>
         <% if (p.save > 0) { %><p class="plan-save">You save <%= money(p.save) %> (<%= p.off %>% off)</p><% } %>
+        <% if (p.periods.length > 1) { %><ul class="plan-longer"><% p.periods.slice(1).forEach((o) => { %><li><%= o.label %> <b><%= money(o.price) %></b></li><% }) %></ul><% } %>
       </div>
       <ul class="plan-ticks"><% p.ticks.forEach((t) => { %><li><%= t %></li><% }) %></ul>
       <div class="plan-cta">
@@ -26,7 +27,7 @@
             <summary class="btn amber block">Request this plan</summary>
             <form method="post" action="/billing/request">
               <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="plan_id" value="<%= p.id %>">
-              <div class="field"><label for="months-<%= p.id %>">Months</label><input id="months-<%= p.id %>" type="number" name="months" min="1" max="36" value="1" required></div>
+              <div class="field"><label for="period-<%= p.id %>">Billing period</label><select id="period-<%= p.id %>" name="period"><% p.periods.forEach((o) => { %><option value="<%= o.key %>"><%= o.label %> · <%= money(o.price) %></option><% }) %></select></div>
               <div class="field"><label for="note-<%= p.id %>">Note (optional)</label><textarea id="note-<%= p.id %>" name="note" maxlength="500" rows="2"></textarea></div>
               <button class="btn amber block" type="submit">Send request</button>
             </form>

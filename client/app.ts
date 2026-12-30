@@ -111,6 +111,34 @@
     el.addEventListener('change', function () { el.form!.submit(); });
   });
 
+  // Payment forms:  <form data-price-form>  The amount follows the billing period (it can still be changed). Where the
+  // plan is chosen too, its options carry data-monthly / data-quarterly / data-annual for the periods it is sold for.
+  document.querySelectorAll<HTMLFormElement>('form[data-price-form]').forEach(function (form) {
+    var plan = form.querySelector<HTMLSelectElement>('select[name="plan_id"]');
+    var period = form.querySelector<HTMLSelectElement>('select[name="period"]')!, amount = form.querySelector<HTMLInputElement>('input[name="amount"]')!;
+    var names = Array.prototype.map.call(period.options, function (o: HTMLOptionElement) { return o.text; }) as string[];
+    var fill = function () {
+      var price = period.selectedOptions[0]!.getAttribute('data-price');
+      if (price !== null) amount.value = price;
+    };
+    if (plan) {
+      var offer = function () {
+        var chosen = plan!.selectedOptions[0];
+        Array.prototype.forEach.call(period.options, function (o: HTMLOptionElement, i: number) {
+          var price = chosen ? chosen.getAttribute('data-' + o.value) : null;
+          o.disabled = o.hidden = price === null;
+          if (price === null) o.removeAttribute('data-price'); else o.setAttribute('data-price', price);
+          o.text = price === null ? names[i]! : names[i] + ' · ₹' + Number(price).toLocaleString('en-IN');
+        });
+        if (period.selectedOptions[0]!.disabled) period.value = 'monthly';
+      };
+      plan.addEventListener('change', function () { offer(); fill(); });
+      offer();
+    }
+    period.addEventListener('change', fill);
+    if (!amount.value) fill();
+  });
+
   // Show/hide blocks by checkbox or select:  data-toggle="#id"
   document.querySelectorAll<HTMLInputElement>('[data-toggle]').forEach(function (el) {
     var found = document.querySelector<HTMLElement>(el.getAttribute('data-toggle')!);

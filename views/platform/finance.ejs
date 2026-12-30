@@ -34,10 +34,10 @@
 <div class="card flat" id="ledger">
   <div class="card-head"><h2>Payment ledger</h2><div class="row"><% exportLinks('ledger').forEach((x) => { %><a class="btn alt sm" href="<%= x.href %>" aria-label="Payment ledger as <%= x.label %>"><%= x.label %></a><% }) %></div></div>
   <% if (!rows.length) { %><div class="empty">No payments match.</div><% } else { %><div class="tbl-wrap"><table>
-    <tr><% [['date', 'Date'], ['company', 'Company'], ['plan', 'Plan'], ['months', 'Months'], ['amount', 'Amount'], ['until', 'Paid until']].forEach(([key, label]) => { %>
-      <th class="<%= key === 'months' || key === 'amount' ? 'num' : '' %>"<%- f.sort === key ? ' aria-sort="' + (f.dir === 'asc' ? 'ascending' : 'descending') + '"' : '' %>><a class="sort" href="<%= sortLink(key) %>"><%= label %><%= f.sort === key ? (f.dir === 'asc' ? ' ▲' : ' ▼') : '' %></a></th>
+    <tr><% [['date', 'Date'], ['company', 'Company'], ['plan', 'Plan'], ['months', 'Billing'], ['amount', 'Amount'], ['until', 'Paid until']].forEach(([key, label]) => { %>
+      <th class="<%= key === 'amount' ? 'num' : '' %>"<%- f.sort === key ? ' aria-sort="' + (f.dir === 'asc' ? 'ascending' : 'descending') + '"' : '' %>><a class="sort" href="<%= sortLink(key) %>"><%= label %><%= f.sort === key ? (f.dir === 'asc' ? ' ▲' : ' ▼') : '' %></a></th>
     <% }) %><th>Recorded by</th><th>Note</th></tr>
-    <% rows.forEach((r) => { %><tr><td><%= T.fmtDate(r.date) %></td><td><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></td><td><%= r.plan %></td><td class="num"><%= r.months %></td><td class="num"><%= inr(r.amount) %></td><td><%= T.fmtDate(r.paid_until) %></td><td><%= r.recorded_by %></td><td><% if (r.imported) { %><span class="badge b-info">imported</span> <% } %><%= r.note %></td></tr><% }) %>
+    <% rows.forEach((r) => { %><tr><td><%= T.fmtDate(r.date) %></td><td><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></td><td><%= r.plan %></td><td><%= ({ 1: 'Monthly', 3: 'Quarterly', 12: 'Annual' })[r.months] || r.months + ' months' %></td><td class="num"><%= inr(r.amount) %></td><td><%= T.fmtDate(r.paid_until) %></td><td><%= r.recorded_by %></td><td><% if (r.imported) { %><span class="badge b-info">imported</span> <% } %><%= r.note %></td></tr><% }) %>
   </table></div><% } %>
 </div>
 <%- include('renewals') %>

@@ -17,8 +17,27 @@ const companyBySlug = (slug: string | null | undefined) => {
   const s = String(slug || '').trim().toLowerCase();
   return (s && inPlatform(() => get<Company>('SELECT * FROM companies WHERE lower(slug)=?', s))) || null;
 };
-const planById = (id: number | string | undefined) => inPlatform(() => get<Plan>('SELECT * FROM plans WHERE id=?', Number(id) || 0)) || null;
-const plans = () => inPlatform(() => all<Plan>('SELECT * FROM plans ORDER BY price_month,id'));
+// A plan with its quarterly and annual prices (null = not sold that way).
+const PLAN_SQL = 'SELECT p.*, x.price_quarter, x.price_year FROM plans p LEFT JOIN plan_prices x ON x.plan_id=p.id';
+const planById = (id: number | string | undefined) => inPlatform(() => get<Plan>(`${PLAN_SQL} WHERE p.id=?`, Number(id) || 0)) || null;
+const plans = () => inPlatform(() => all<Plan>(`${PLAN_SQL} ORDER BY p.price_month,p.id`));
+
+// The billing periods a plan can be bought for.
+const PERIODS = [
+  { key: 'monthly', label: 'Monthly', months: 1, price: 'price_month' },
+  { key: 'quarterly', label: 'Quarterly', months: 3, price: 'price_quarter' },
+  { key: 'annual', label: 'Annual', months: 12, price: 'price_year' },
+] as const;
+export interface PlanPeriod { key: (typeof PERIODS)[number]['key']; label: string; months: number; price: number }
+type Prices = Pick<Plan, 'price_month' | 'price_quarter' | 'price_year'>;
+// The periods this plan is sold for, monthly first.
+const periodsOf = (plan: Prices): PlanPeriod[] => PERIODS.flatMap((p) => {
+  const price = plan[p.price];
+  return price === null || price === undefined ? [] : [{ key: p.key, label: p.label, months: p.months, price }];
+});
+const priceFor = (plan: Prices, months: number) => periodsOf(plan).find((p) => p.months === months)?.price ?? null;
+// Months asked for by a form: its "period", or else "months" when that is 1, 3 or 12. Null for anything else.
+const periodMonths = (f: Form) => PERIODS.find((p) => (f.period !== undefined ? p.key === f.period : String(p.months) === f.months))?.months ?? null;
 const payments = (companyId: number) => inPlatform(() => all<Payment & { plan: string }>('SELECT p.*, l.name plan FROM payments p JOIN plans l ON l.id=p.plan_id WHERE company_id=? ORDER BY p.created_at DESC, p.id DESC', companyId));
 
 // trial | active | expired | suspended
@@ -41,7 +60,7 @@ function staffLimitError(company: Company) {
 }
 
 // The plan a new company starts on: the one asked for, else the cheapest active one. None if no plan is active.
-const signupPlan = (planId: number | undefined) => inPlatform(() => (planId && get<Plan>('SELECT * FROM plans WHERE id=?', planId)) || get<Plan>('SELECT * FROM plans WHERE active=1 ORDER BY price_month,id LIMIT 1'));
+const signupPlan = (planId: number | undefined) => inPlatform(() => (planId && planById(planId)) || get<Plan>(`${PLAN_SQL} WHERE p.active=1 ORDER BY p.price_month,p.id LIMIT 1`));
 
 function validateSignup(f: Form, planId?: number) {
   const errors: string[] = [];
@@ -104,7 +123,7 @@ const disabledIn = (d: Pick<PlanDetails, 'disabled_modules'> | undefined) => Str
 
 export interface PlanCard extends Plan {
   tagline: string; original_price: number | null; save: number; off: number; features: string[]; sort_order: number;
-  modules: ModuleKey[]; ticks: string[];
+  modules: ModuleKey[]; ticks: string[]; periods: PlanPeriod[];
 }
 
 // Plans as shown to people, in the order chosen by the main administrator. This order does not decide the trial plan.
@@ -120,7 +139,7 @@ function planCards(offeredOnly = false): PlanCard[] {
       ...p, tagline: d?.tagline || '', original_price: original,
       save: original ? Math.round((original - p.price_month) * 100) / 100 : 0,
       off: original ? Math.round(((original - p.price_month) / original) * 100) : 0,
-      features, sort_order: d?.sort_order || 0, modules: included.map((m) => m.key),
+      periods: periodsOf(p), features, sort_order: d?.sort_order || 0, modules: included.map((m) => m.key),
       ticks: [`Up to ${p.max_staff} active staff`, ...included.map((m) => m.label), ...features],
     };
   }).sort((a, b) => a.sort_order - b.sort_order || a.price_month - b.price_month || a.id - b.id);
@@ -143,6 +162,6 @@ function contacts() {
 }
 
 export {
-  TRIAL_DAYS, companyById, companyBySlug, planById, plans, payments, state, usable, endsOn,
+  TRIAL_DAYS, PERIODS, periodsOf, priceFor, periodMonths, companyById, companyBySlug, planById, plans, payments, state, usable, endsOn,
   activeStaff, staffLimitError, validateSignup, createCompany, recordPayment, detailsOf, planCards, modulesFor, hasModule, contacts,
 };

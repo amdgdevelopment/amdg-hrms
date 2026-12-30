@@ -1,5 +1,6 @@
 <%- include('_head') %>
 <% const inr = (n) => '₹' + Number(n).toLocaleString('en-IN');
+   const billed = (n) => ({ 1: 'Monthly', 3: 'Quarterly', 12: 'Annual' })[n] || n + ' months';
    const waiting = rows.filter((r) => r.status === 'pending'), handled = rows.filter((r) => r.status !== 'pending'); %>
 <h1 class="page-title">Plan requests</h1>
 <p class="mute">Approve a request only after the money has arrived. Approving records the payment and extends the company's paid-until date.</p>
@@ -8,15 +9,15 @@
 <% waiting.forEach((r) => { %>
   <div class="card">
     <h2><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></h2>
-    <p><b><%= r.plan %></b> for <%= r.months %> month(s) at <%= inr(r.price_month) %> per month<br>
+    <p><b><%= r.plan %></b> · asked for <%= billed(r.months) %> billing<br>
       <span class="badge <%= r.state === 'active' ? 'b-ok' : r.state === 'trial' ? 'b-info' : 'b-err' %>"><%= r.state %></span>
       <%= r.used %> active staff, plan allows <%= r.max_staff %></p>
     <% if (r.used > r.max_staff) { %><div class="notice">This company has more active staff than the plan allows.</div><% } %>
     <p class="mute">Code <%= r.slug %>. Sent <%= T.fmtStamp(r.created_at) %> by <%= r.requested_by %>.<% if (r.note) { %><br>Note: <%= r.note %><% } %></p>
-    <form method="post" action="/platform/requests/<%= r.id %>/approve" data-confirm="Approve <%= r.plan %> for <%= r.company %>? This records the payment.">
+    <form method="post" action="/platform/requests/<%= r.id %>/approve" data-price-form data-confirm="Approve <%= r.plan %> for <%= r.company %>? This records the payment.">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
       <div class="form-grid">
-        <div class="field"><label for="months-<%= r.id %>">Months</label><input id="months-<%= r.id %>" type="number" name="months" min="1" max="36" value="<%= r.months %>" required></div>
+        <div class="field"><label for="period-<%= r.id %>">Billing period</label><select id="period-<%= r.id %>" name="period"><% r.periods.forEach((o) => { %><option value="<%= o.key %>" data-price="<%= o.price %>" <%= o.key === r.period ? 'selected' : '' %>><%= o.label %> · <%= inr(o.price) %></option><% }) %></select></div>
         <div class="field"><label for="amount-<%= r.id %>">Amount received (₹)</label><input id="amount-<%= r.id %>" type="number" name="amount" min="0" step="0.01" value="<%= r.suggested_amount %>" required></div>
         <div class="field full"><label for="note-<%= r.id %>">Reference / note</label><input id="note-<%= r.id %>" name="note" maxlength="500"></div>
       </div>
@@ -38,8 +39,8 @@
   <button class="btn" type="submit">Save contact</button>
 </form>
 <% if (handled.length) { %>
-<div class="card flat"><div class="card-head"><h2>Handled</h2></div><div class="tbl-wrap"><table><tr><th>Company</th><th>Plan</th><th class="num">Months</th><th>Status</th><th>By</th><th>When</th></tr>
-  <% handled.forEach((r) => { %><tr><td><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></td><td><%= r.plan %></td><td class="num"><%= r.months %></td><td><span class="badge <%= r.status === 'approved' ? 'b-ok' : r.status === 'rejected' ? 'b-err' : '' %>"><%= r.status %></span></td><td><%= r.decided_by || 'company' %></td><td><%= T.fmtStamp(r.decided_at) %></td></tr><% }) %>
+<div class="card flat"><div class="card-head"><h2>Handled</h2></div><div class="tbl-wrap"><table><tr><th>Company</th><th>Plan</th><th>Billing</th><th>Status</th><th>By</th><th>When</th></tr>
+  <% handled.forEach((r) => { %><tr><td><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></td><td><%= r.plan %></td><td><%= billed(r.months) %></td><td><span class="badge <%= r.status === 'approved' ? 'b-ok' : r.status === 'rejected' ? 'b-err' : '' %>"><%= r.status %></span></td><td><%= r.decided_by || 'company' %></td><td><%= T.fmtStamp(r.decided_at) %></td></tr><% }) %>
 </table></div></div>
 <% } %>
 <%- include('_foot') %>

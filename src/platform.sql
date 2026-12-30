@@ -134,6 +134,14 @@ CREATE TABLE IF NOT EXISTS plan_details (
   sort_order       INTEGER NOT NULL DEFAULT 0
 );
 
+-- What a plan costs when bought for longer than a month. An empty price means it is not sold that way.
+CREATE TABLE IF NOT EXISTS plan_prices (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  plan_id       INTEGER NOT NULL UNIQUE REFERENCES plans(id),
+  price_quarter REAL,
+  price_year    REAL
+);
+
 -- A company administrator's request for a plan, approved or rejected by hand by a main administrator.
 CREATE TABLE IF NOT EXISTS plan_requests (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,

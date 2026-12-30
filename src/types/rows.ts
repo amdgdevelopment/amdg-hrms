@@ -12,7 +12,8 @@ export interface Id { id: number }
 export interface PlatformAdmin {
   id: number; name: string; email: string; password_hash: string; must_change: number; created_at: string | null;
 }
-export interface Plan { id: number; name: string; max_staff: number; price_month: number; active: number }
+// price_quarter and price_year come from plan_prices.
+export interface Plan { id: number; name: string; max_staff: number; price_month: number; active: number; price_quarter: number | null; price_year: number | null }
 export interface PlanDetails {
   id: number; plan_id: number; tagline: string | null; original_price: number | null; features: string | null;
   disabled_modules: string | null; sort_order: number;

@@ -422,6 +422,8 @@ main:focus{outline:none}
 .plan-price s{color:#b9cbe0}
 .plan-price b{font-size:2rem;line-height:1.15;color:var(--amber);font-variant-numeric:tabular-nums}
 .plan .plan-price .plan-save{color:#6fdc9f;font-weight:600;font-size:.88rem}
+.plan-longer{list-style:none;margin:.6rem 0 0;padding:.5rem 0 0;border-top:1px solid var(--navy2);color:#b9cbe0}
+.plan-price .plan-longer b{font-size:1.05rem;color:#fff}
 .plan-ticks{list-style:none;margin:0 0 1rem;padding:0}
 .plan-ticks li{position:relative;padding:.18rem 0 .18rem 1.5rem;overflow-wrap:anywhere}
 .plan-ticks li::before{content:"";position:absolute;left:.25rem;top:.48rem;width:.35rem;height:.7rem;border:solid var(--amber);border-width:0 2px 2px 0;transform:rotate(45deg)}

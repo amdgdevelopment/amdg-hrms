@@ -1,4 +1,5 @@
 <%- include('_head') %>
+<% const billed = (n) => ({ 1: 'Monthly', 3: 'Quarterly', 12: 'Annual' })[n] || n + ' months'; %>
 <% const inr = (n) => '₹' + Number(n).toLocaleString('en-IN'); const short = (l) => l.slice(0, 3); %>
 <h1 class="page-title">Dashboard</h1>
 <h2 class="section">Money received</h2>
@@ -17,8 +18,8 @@
 </div>
 <div class="card flat mt">
   <div class="row between card-head"><h2>Plan requests waiting</h2><a href="/platform/requests">Open requests</a></div>
-  <% if (!pending.length) { %><div class="empty">None waiting.</div><% } else { %><div class="tbl-wrap"><table><tr><th>Company</th><th>Plan</th><th class="num">Months</th><th>Sent</th></tr>
-    <% pending.forEach((r) => { %><tr><td><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></td><td><%= r.plan %></td><td class="num"><%= r.months %></td><td><%= T.fmtDate(r.created_at) %></td></tr><% }) %></table></div><% } %>
+  <% if (!pending.length) { %><div class="empty">None waiting.</div><% } else { %><div class="tbl-wrap"><table><tr><th>Company</th><th>Plan</th><th>Billing</th><th>Sent</th></tr>
+    <% pending.forEach((r) => { %><tr><td><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></td><td><%= r.plan %></td><td><%= billed(r.months) %></td><td><%= T.fmtDate(r.created_at) %></td></tr><% }) %></table></div><% } %>
 </div>
 <%- include('../partials/chart', { title: 'Collections per month', note: 'Last 12 months', kind: 'columns', items: collections.map((c) => ({ label: c.label, short: short(c.label), value: c.amount, text: inr(c.amount) })) }) %>
 <div class="grid g2 charts">
