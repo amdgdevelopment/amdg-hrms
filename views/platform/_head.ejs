@@ -22,8 +22,9 @@
   <img src="/static/img/logo-emblem.png" alt="" width="32" height="32">
   <b><%= platformName %> · Main administrator</b>
   <nav aria-label="Main">
-    <% [['/platform', 'Companies'], ['/platform/plans', 'Plans'], ['/platform/email', 'Email'], ['/platform/database', 'Database'], ['/platform/activity', 'Activity'], ['/platform/admins', 'Administrators'], ['/platform/password', 'Password']].forEach(([href, label]) => { %>
-      <a href="<%= href %>"<%- on(href) ? ' class="on" aria-current="page"' : '' %>><%= label %></a>
+    <% const waiting = typeof pendingRequests === 'number' ? pendingRequests : 0; %>
+    <% [['/platform/dashboard', 'Dashboard'], ['/platform', 'Companies'], ['/platform/plans', 'Plans'], ['/platform/requests', 'Plan requests'], ['/platform/finance', 'Finance'], ['/platform/users', 'Users'], ['/platform/email', 'Email'], ['/platform/database', 'Database'], ['/platform/activity', 'Activity'], ['/platform/admins', 'Administrators'], ['/platform/password', 'Password']].forEach(([href, label]) => { %>
+      <a href="<%= href %>"<%- on(href) ? ' class="on" aria-current="page"' : '' %>><%= label %><% if (waiting && href === '/platform/requests') { %> <span class="count"><%= waiting %><span class="sr"> waiting</span></span><% } %></a>
     <% }) %>
   </nav>
   <form method="post" action="/platform/logout"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn sm amber" type="submit">Sign out</button></form>

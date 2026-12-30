@@ -1,0 +1,25 @@
+<%- include('_head') %>
+<% const link = (change) => { const q = new URLSearchParams(qs); Object.entries(change).forEach(([k, v]) => q.set(k, v)); return '/platform/users?' + q; }; %>
+<h1 class="page-title">Users</h1>
+<form class="filters" method="get" action="/platform/users">
+  <div class="grow"><label for="q">Search</label><input id="q" name="q" value="<%= f.q %>" placeholder="Name, ID or email"></div>
+  <div><label for="company">Company</label><select id="company" name="company" data-autosubmit><option value="">All</option><% companies.forEach((c) => { %><option value="<%= c.id %>" <%= f.company === c.id ? 'selected' : '' %>><%= c.name %></option><% }) %></select></div>
+  <div><label for="role">Role</label><select id="role" name="role" data-autosubmit><option value="">All</option><% Object.entries(roles).forEach(([k, l]) => { %><option value="<%= k %>" <%= f.role === k ? 'selected' : '' %>><%= l %></option><% }) %></select></div>
+  <div><label for="status">Status</label><select id="status" name="status" data-autosubmit><option value="">All</option><% ['active', 'inactive', 'suspended'].forEach((s) => { %><option <%= f.status === s ? 'selected' : '' %>><%= s %></option><% }) %></select></div>
+  <input type="hidden" name="sort" value="<%= f.sort %>"><input type="hidden" name="dir" value="<%= f.dir %>">
+  <button class="btn" type="submit">Search</button>
+</form>
+<p class="mute" role="status"><%= total %> person(s). This list is read-only.</p>
+<div class="card flat"><div class="tbl-wrap"><table>
+  <tr><% [['name', 'Name'], ['emp_code', 'Employee ID'], ['email', 'Email'], ['role', 'Role'], ['status', 'Status'], ['company', 'Company'], ['last_login', 'Last sign-in']].forEach(([key, label]) => { %>
+    <th<%- f.sort === key ? ' aria-sort="' + (f.dir === 'asc' ? 'ascending' : 'descending') + '"' : '' %>><a class="sort" href="<%= link({ sort: key, dir: f.sort === key && f.dir === 'asc' ? 'desc' : 'asc', page: 1 }) %>"><%= label %><%= f.sort === key ? (f.dir === 'asc' ? ' ▲' : ' ▼') : '' %></a></th>
+  <% }) %></tr>
+  <% rows.forEach((u) => { %><tr><td><%= u.name %></td><td><%= u.emp_code %></td><td><%= u.email %></td><td><%= roles[u.role] || u.role %></td><td><span class="badge <%= badge(u.status) %>"><%= u.status %></span></td><td><a href="/platform/companies/<%= u.company_id %>"><%= u.company %></a></td><td><%= T.fmtStamp(u.last_login) || 'Never' %></td></tr><% }) %>
+  <% if (!rows.length) { %><tr><td colspan="7" class="empty">No one matches.</td></tr><% } %>
+</table></div></div>
+<% if (pages > 1) { %><nav class="pager" aria-label="Pages">
+  <% if (page > 1) { %><a class="btn alt sm" href="<%= link({ page: page - 1 }) %>">‹ Previous</a><% } %>
+  <span>Page <%= page %> of <%= pages %></span>
+  <% if (page < pages) { %><a class="btn alt sm" href="<%= link({ page: page + 1 }) %>">Next ›</a><% } %>
+</nav><% } %>
+<%- include('_foot') %>

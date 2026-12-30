@@ -194,7 +194,7 @@ router.post('/leave/:id/action', approvers, (req, res) => {
   audit(req, `leave_${label}`, 'leave', app.id, { by: req.user!.role, remarks });
   const link = `/leave/${app.id}`;
   if (newStatus === 'ad_approved') { notifyApprovers({ ...app, status: 'ad_approved' }, 'Leave awaiting final approval'); notify(app.applicant_user, 'Leave reviewed', 'Recommended by the Assistant Director; awaiting Director approval.', link); }
-  else if (newStatus === 'approved') notify(app.applicant_user, 'Leave approved', `${app.type_name}: ${T.fmtDate(app.from_date)}${app.from_date !== app.to_date ? ' to ' + T.fmtDate(app.to_date) : ''}`, link);
+  else if (newStatus === 'approved') notify(app.applicant_user, 'Leave approved', `${app.type_name}: ${T.fmtDate(app.from_date)}${app.from_date !== app.to_date ? ' to ' + T.fmtDate(app.to_date) : ''}`, link, true);
   else if (newStatus === 'rejected') notify(app.applicant_user, 'Leave rejected', remarks, link);
   else notify(app.applicant_user, 'Clarification requested on your leave', remarks, link);
   flash(req, 'ok', { approved: 'Leave approved. Balance updated and added to the calendar.', ad_approved: 'Recommended. Sent to the Director for final approval.', rejected: 'Leave rejected.', clarification: 'Clarification requested from the applicant.' }[newStatus]);

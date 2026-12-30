@@ -17,7 +17,8 @@
 <a class="skip" href="#content">Skip to content</a>
 <% if (user) {
   const role = user.role;
-  const nav = [];
+  const has = (k) => typeof modules === 'undefined' || !modules || modules[k];
+  let nav = [];
   nav.push(['/', 'Dashboard', 'home']);
   if (role !== 'admin') nav.push(['/scan', 'Mark attendance', 'qr']);
   if (role === 'staff') {
@@ -39,6 +40,9 @@
   nav.push(['/announcements', 'Announcements', 'mega']);
   nav.push(['/reports', 'Reports', 'chart']);
   if (role === 'admin') { nav.push(['/settings', 'Settings', 'gear']); nav.push(['/audit', 'Audit log', 'shield']); nav.push(['/billing', 'Subscription', 'card']); }
+  // Pages of a module the plan leaves out are not offered.
+  const needs = { '/scan': 'attendance', '/attendance/my': 'attendance', '/attendance': 'attendance', '/attendance/session': 'attendance', '/corrections': 'attendance', '/leave': 'leave', '/leave/approvals': 'leave', '/announcements': 'announcements', '/reports': 'reports', '/idcard': 'idcards' };
+  nav = nav.filter(([href]) => !needs[href] || has(needs[href]));
   const active = (p) => p === '/' ? path === '/' : (path === p || path.startsWith(p + '/')) && !nav.some(([q]) => q.length > p.length && (path === q || path.startsWith(q + '/')));
 %>
 <div class="shell">
@@ -69,7 +73,7 @@
     <main class="content" id="content" tabindex="-1">
       <% if (support) { %><div class="notice row between"><span>Main administrator is managing <b><%= company.name %></b> (<%= company.slug %>).</span>
         <form method="post" action="/platform/exit"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn sm" type="submit">Exit company</button></form></div><% } %>
-      <% if (user.role === 'admin' && subscription && subscription.state !== 'active') { %><div class="notice"><%= subscription.state === 'trial' ? 'Free trial' : 'Subscription ' + subscription.state %><%= subscription.ends ? (subscription.state === 'trial' ? ' until ' : ' · ended ') + T.fmtDate(subscription.ends) : '' %>. <a href="/billing">Subscription details</a></div><% } %>
+      <% if (user.role === 'admin' && subscription && (subscription.state !== 'active' || subscription.soon)) { %><div class="notice"><% if (subscription.soon) { %>Subscription ends on <%= T.fmtDate(subscription.ends) %>. Renew it to keep your staff's access<% } else { %><%= subscription.state === 'trial' ? 'Free trial' : 'Subscription ' + subscription.state %><%= subscription.ends ? (subscription.state === 'trial' ? ' until ' : ' · ended ') + T.fmtDate(subscription.ends) : '' %><% } %>. <a href="/billing">Subscription details</a></div><% } %>
       <% if (typeof unverified === 'string' && user.role === 'admin' && path !== '/verify-email') { %><div class="notice row between"><span>Verify your email address <b><%= unverified %></b>. Staff can't be added until it is verified.</span>
         <a class="btn sm" href="/verify-email">Verify email</a></div><% } %>
       <% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>

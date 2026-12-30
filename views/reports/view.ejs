@@ -3,7 +3,7 @@
   <div><b><%= rep.title %></b><br><small><%= rep.subtitle %></small></div>
   <div class="row">
     <a class="btn alt sm" href="/reports">‹ Reports</a>
-    <% if (canExport) { %><a class="btn sm" href="/reports/<%= name %>?<%= qs %>&format=xlsx">Excel</a><a class="btn sm" href="/reports/<%= name %>?<%= qs %>&format=pdf">PDF</a><% } %>
+    <% if (canExport) { %><a class="btn sm" href="/reports/<%= name %>?<%= qs %>&format=xlsx">Excel</a><a class="btn sm" href="/reports/<%= name %>?<%= qs %>&format=csv">CSV</a><a class="btn sm" href="/reports/<%= name %>?<%= qs %>&format=pdf">PDF</a><% } %>
   </div>
 </div>
 <div class="card flat"><div class="tbl-wrap"><table class="<%= name === 'register' ? 'reg' : '' %>">

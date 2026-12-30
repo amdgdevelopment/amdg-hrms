@@ -80,6 +80,32 @@
     if (msg && !window.confirm(msg)) e.preventDefault();
   });
 
+  // A tick box that asks first:  <input type="checkbox" data-confirm="Are you sure?">
+  document.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-confirm]').forEach(function (box) {
+    box.addEventListener('change', function () { if (box.checked && !window.confirm(box.getAttribute('data-confirm')!)) box.checked = false; });
+  });
+
+  // Plan cards: arrow buttons, shown only while the row has more to scroll to.
+  document.querySelectorAll<HTMLElement>('.plans').forEach(function (box) {
+    var track = box.querySelector<HTMLElement>('.plans-track')!, nav = box.querySelector<HTMLElement>('.plans-nav')!;
+    var buttons = nav.querySelectorAll<HTMLButtonElement>('button');
+    var sync = function () {
+      var max = track.scrollWidth - track.clientWidth;
+      nav.hidden = max <= 4;
+      buttons[0]!.disabled = track.scrollLeft <= 4;
+      buttons[1]!.disabled = track.scrollLeft >= max - 4;
+    };
+    buttons.forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = track.firstElementChild as HTMLElement;
+        track.scrollBy({ left: Number(b.getAttribute('data-step')) * (card.offsetWidth + 16) });
+      });
+    });
+    track.addEventListener('scroll', sync, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(sync).observe(track);
+    sync();
+  });
+
   // Auto-submit filters:  <select data-autosubmit>
   document.querySelectorAll<HTMLSelectElement | HTMLInputElement>('[data-autosubmit]').forEach(function (el) {
     el.addEventListener('change', function () { el.form!.submit(); });
@@ -148,7 +174,7 @@
   });
 
   // Swipe rows: mark the edges that have more, and let the keyboard scroll a row that overflows.
-  var rows = document.querySelectorAll<HTMLElement>('.tbl-wrap, .tabs, .pbar nav, .grid, .swipe, .cal-scroll, .legend');
+  var rows = document.querySelectorAll<HTMLElement>('.tbl-wrap, .tabs, .pbar nav, .grid, .swipe, .cal-scroll, .legend, .plans-track');
   var mark = function (row: HTMLElement) {
     var max = row.scrollWidth - row.clientWidth, over = max > 4 && getComputedStyle(row).overflowX !== 'visible';
     row.toggleAttribute('data-more-left', over && row.scrollLeft > 4);

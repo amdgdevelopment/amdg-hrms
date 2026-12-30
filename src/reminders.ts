@@ -66,6 +66,7 @@ const tracked = (date: string) => all<Tracked>(
 // Runs inside one company's context. "now" is minutes after midnight. Hours and work days are each person's own.
 function forCompany(date: string, now: number) {
   holidayReminders(date, now);
+  if (!saas.hasModule(tenant.current(), 'attendance')) return; // holidays are calendar notices; the rest is attendance
   const today = tracked(date);
   const sch = schedule.load(today.map((p) => p.employee_id));
   const mine = (p: Person) => sch(p.employee_id, date);

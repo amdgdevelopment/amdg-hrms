@@ -69,8 +69,21 @@ use the portal. Each plan limits the number of active staff. Starting plans, edi
 | Business | 100 | 2999 |
 | Enterprise | 1000 | 7999 |
 
-There is no payment gateway: collect the money yourself, then record it on the company's page, which extends the
-paid-until date.
+A plan's card (tagline, original price, feature lines, position) and the modules it includes are set under
+*Platform → Plans*: QR attendance, leave, announcements, reports/export/import, ID cards, Google Sheet sync and email
+notifications. A free trial has every module; a paid company has its plan's. A module that is off is refused, and its
+data is kept. Staff records, calendar, settings, audit log, the subscription page and security emails are always on.
+
+There is no payment gateway. A company administrator asks for a plan on the *Subscription* page (also when expired);
+collect the money yourself, then approve it under *Platform → Plan requests*, which records the payment and extends the
+paid-until date. A payment can also be recorded on the company's page. Past payments can be imported under *Finance*;
+an import changes no company and can be undone.
+
+## Attendance export and import
+
+Attendance can be exported as Excel, CSV or PDF (up to 31 days; staff only their own). The company administrator can
+import it from CSV or Excel using the template (up to 1000 rows, 1 MB): check the file first; one bad row imports
+nothing; days already recorded are skipped unless *Overwrite* is ticked. PDF import is not supported.
 
 ## Email (Google SMTP)
 
@@ -81,8 +94,8 @@ paid-until date.
    server warns at start-up when `APP_URL` is missing.
 4. Check with *Platform → Email → send a test*.
 
-Mail covers new accounts and password resets, the portal's notifications, sign-up, payments, suspension and renewal
-reminders (3 days before the end date). Every message has a themed HTML form (`src/emailTemplate.ts`)
+Mail covers new accounts and password resets, sign-up, new announcements and approved leave. Nothing else is
+emailed. Every message has a themed HTML form (`src/emailTemplate.ts`)
 with the plain text beside it. Messages are queued and retried up to 5 times. Each company can switch
 notification emails off in its Settings. Gmail limits how many messages an account can send per day, so use a
 dedicated mail service once you have many companies.
@@ -101,7 +114,8 @@ dedicated mail service once you have many companies.
 
 ## Notifications and reminders
 
-Shown in the portal, and emailed when email is set up and the company's Settings allow it.
+Shown in the portal. Only a new announcement and approved leave are also emailed, when email is set up, the company's
+Settings allow it and its plan includes email notifications.
 
 | When | Who |
 |---|---|
@@ -125,7 +139,7 @@ scheduled job below (the leave and late check-in notifications work without it).
 ### Timed reminders on Vercel
 
 `.github/workflows/reminders.yml` calls `POST /cron/tick` every 10 minutes. That runs the attendance and holiday
-reminders and the renewal notices, and sends queued email.
+reminders, and sends queued email.
 
 1. Make a long random secret: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 2. Vercel → project → **Settings → Environment Variables**: add `CRON_SECRET` with that value, then redeploy.

@@ -22,16 +22,18 @@ function workedHours(a: Attendance | null) {
 }
 
 // Late / early flags computed from the person's scheduled timings on that date.
-function flagsFor(employeeId: number, date: string, checkIn: string | null, checkOut: string | null) {
-  const sch = schedule.scheduleFor(employeeId, date);
+const graceMinutes = () => Number(setting('grace_minutes')) || 0;
+// The same from a schedule and grace period already loaded, for many days at once.
+function flagsFrom(sch: Pick<schedule.Schedule, 'start' | 'end'>, grace: number, checkIn: string | null, checkOut: string | null) {
   const start = T.mins(sch.start);
   const end = T.mins(sch.end);
-  const grace = Number(setting('grace_minutes')) || 0;
   return {
     late: checkIn && T.mins(checkIn) > start + grace ? 1 : 0,
     early: checkOut && T.mins(checkOut) < end ? 1 : 0,
   };
 }
+const flagsFor = (employeeId: number, date: string, checkIn: string | null, checkOut: string | null) =>
+  flagsFrom(schedule.scheduleFor(employeeId, date), graceMinutes(), checkIn, checkOut);
 
 // Resolves attendance for many employees over a date list.
 // Returns Map<empId, Map<date, {code, att, leave}>>
@@ -86,4 +88,4 @@ function totals(map: Map<string, Cell>) {
   return Object.assign(t, { present: t.P + t.LT + t.OD + t.HD * 0.5 });
 }
 
-export { CODES, workedHours, flagsFor, matrix, totals };
+export { CODES, workedHours, flagsFor, flagsFrom, graceMinutes, matrix, totals };

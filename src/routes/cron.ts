@@ -4,7 +4,6 @@ import crypto from 'crypto';
 import { Router } from 'express';
 import * as mailer from '../mailer';
 import * as reminders from '../reminders';
-import * as saas from '../saas';
 const router = Router();
 
 // The host stops a request after 30 s (vercel.json), so the work is cut off well before that.
@@ -22,7 +21,6 @@ router.all('/cron/tick', async (req, res) => {
   let timer: NodeJS.Timeout | undefined;
   try {
     await reminders.tick(new Date(), start + REMINDERS_MS);
-    saas.sendRenewalReminders();
     // Anything not sent in time stays queued for the next call.
     await Promise.race([mailer.flush(start + MAIL_MS), new Promise((done) => { timer = setTimeout(done, start + REPLY_MS - Date.now()); })]);
     res.json({ ok: true }); // nothing about any company: the caller's log may be public

@@ -150,13 +150,14 @@ router.get('/reports', (req, res) => {
 router.get('/reports/:name', async (req, res, next) => {
   const build = BUILDERS[String(req.params.name)];
   if (!build) return next();
-  const fmt = req.query.format === 'xlsx' || req.query.format === 'pdf' ? req.query.format : 'html';
+  const fmt = req.query.format === 'xlsx' || req.query.format === 'pdf' || req.query.format === 'csv' ? req.query.format : 'html';
   const forbid = (m: string) => res.status(403).render('error', { title: 'Not allowed', message: m });
   if (req.user!.role !== 'staff' && !hasPerm(req.user!.role, 'view_reports')) return forbid('Reports are not enabled for your role. Ask Administration.');
   const rep = build(req.query, req.user!);
   if (fmt !== 'html' && !hasPerm(req.user!.role, rep.kind === 'leave' ? 'export_leave' : 'export_attendance')) return forbid('Exporting is not enabled for your role. Ask Administration.');
   if (fmt === 'xlsx') return kit.sendExcel(res, rep, rep.file!, (res.locals.org as Settings).org_name);
   if (fmt === 'pdf') return kit.sendPdf(res, rep, rep.file!, (res.locals.org as Settings).org_name);
+  if (fmt === 'csv') return kit.sendCsv(res, rep, rep.file!);
   const qs = new URLSearchParams(req.query as Record<string, string>).toString();
   res.render('reports/view', { title: rep.title, rep, name: String(req.params.name), qs, canExport: hasPerm(req.user!.role, rep.kind === 'leave' ? 'export_leave' : 'export_attendance') });
 });

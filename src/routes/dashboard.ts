@@ -65,7 +65,7 @@ router.get('/', (req, res) => {
 
   data.upcoming = all<CalendarEvent>(
     `SELECT * FROM calendar_events WHERE COALESCE(end_date,start_date)>=? ORDER BY start_date LIMIT 5`, today);
-  data.announcements = all<Announcement & { department: string | null }>(
+  data.announcements = !res.locals.modules.announcements ? [] : all<Announcement & { department: string | null }>(
     `SELECT a.*, d.name department FROM announcements a LEFT JOIN departments d ON d.id=a.department_id
       WHERE a.department_id IS NULL OR a.department_id=? ORDER BY a.id DESC LIMIT 3`, u.department_id || 0);
   res.render('dashboard', data);

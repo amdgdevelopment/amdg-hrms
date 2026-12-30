@@ -9,7 +9,7 @@
       <div><b><%= emp.emp_code %></b> · <%= roleLabel[emp.role] %> · <span class="badge <%= badge(emp.status) %>"><%= emp.status %></span></div>
     </div>
     <div class="row">
-      <% if (isSelfOrAdmin) { %><a class="btn alt" href="/idcard/<%= emp.id %>">ID card</a><% } %>
+      <% if (isSelfOrAdmin && modules.idcards) { %><a class="btn alt" href="/idcard/<%= emp.id %>">ID card</a><% } %>
       <% if (user.role === 'admin') { %><a class="btn" href="/staff/<%= emp.id %>/edit">Edit</a><% } %>
     </div>
   </div>
@@ -114,6 +114,7 @@
   <% } %>
 </div>
 
+<% if (modules.attendance) { %>
 <div class="card flat">
   <div class="row between" style="padding:1rem 1rem 0">
     <h2>Attendance – <%= T.monthLabel(ym) %></h2>
@@ -126,6 +127,9 @@
   </table></div>
 </div>
 
+<% } %>
+
+<% if (modules.leave) { %>
 <div class="card flat">
   <h2 style="padding:1rem 1rem 0">Leave history</h2>
   <% if (!leaves.length) { %><div class="empty">No leave applications.</div><% } else { %><div class="tbl-wrap"><table>
@@ -133,6 +137,7 @@
     <% leaves.forEach((l) => { %><tr><td><a href="/leave/<%= l.id %>"><%= l.type_name %></a></td><td><%= T.fmtDate(l.from_date) %><%= l.from_date !== l.to_date ? ' – ' + T.fmtDate(l.to_date) : '' %></td><td><%= l.days %></td><td><span class="badge <%= badge(l.status) %>"><%= statusText(l.status) %></span></td></tr><% }) %>
   </table></div><% } %>
 </div>
+<% } %>
 
 <% if (isSelfOrAdmin) { %>
 <div class="card">

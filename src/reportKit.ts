@@ -1,4 +1,4 @@
-// Generic table report -> Excel / PDF renderer.
+// Generic table report -> Excel / PDF / CSV renderer.
 // A report is { title, subtitle, columns:[{header,width,align?}], rows:[[...]], landscape?, totals?:[...] }
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
@@ -21,7 +21,9 @@ async function sendExcel(res: Response, rep: Report, filename: string, orgName: 
   const wb = new ExcelJS.Workbook();
   wb.creator = orgName;
   wb.created = new Date();
-  const ws = wb.addWorksheet(rep.title.slice(0, 30), { views: [{ state: 'frozen', ySplit: 4 }] });
+  // A tab name holds 31 characters: a longer title loses its date or period rather than being cut inside it.
+  const tab = rep.title.length > 31 ? rep.title.split(/ – | (?=\d)/)[0]! : rep.title;
+  const ws = wb.addWorksheet(tab.replace(/[/\\?*[\]:]/g, ' ').slice(0, 31), { views: [{ state: 'frozen', ySplit: 4 }] });
   const n = rep.columns.length;
   ws.mergeCells(1, 1, 1, Math.max(n, 2));
   ws.getCell(1, 1).value = `${orgName} – ${rep.title}`;
@@ -100,10 +102,27 @@ function sendPdf(res: Response, rep: Report, filename: string, orgName: string) 
   const range = doc.bufferedPageRange();
   for (let i = 0; i < range.count; i++) {
     doc.switchToPage(range.start + i);
+    doc.page.margins.bottom = 0; // text below the bottom margin would start a new, blank page
     doc.font('Helvetica').fontSize(7.5).fillColor('#888888')
       .text(`Page ${i + 1} of ${range.count}`, 28, doc.page.height - 22, { width: pageW, align: 'right', lineBreak: false });
   }
   doc.end();
 }
 
-export { sendExcel, sendPdf };
+// A spreadsheet program runs a cell that starts like a formula, so such text gets a quote in front.
+// Real numbers and a lone "-" are left as they are.
+function csvCell(v: Value) {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && s !== '-' && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+// UTF-8 with a byte order mark, so that Excel reads names in any language.
+function sendCsv(res: Response, rep: Pick<Report, 'columns' | 'rows' | 'totals'>, filename: string) {
+  const lines = [rep.columns.map((c) => c.header), ...rep.rows, ...(rep.totals ? [rep.totals] : [])];
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}.csv"`);
+  res.end('\ufeff' + lines.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n');
+}
+
+export { sendExcel, sendPdf, sendCsv };

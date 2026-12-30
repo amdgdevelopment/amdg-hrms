@@ -1,12 +1,12 @@
 // Companies, plans and subscriptions.
 import * as tenant from './tenant';
-import { get, all, run, tx, initCompanyData, createEmployeeWithUser } from './db';
+import { get, all, run, initCompanyData, createEmployeeWithUser } from './db';
 import T from './time';
-import type { Company, Count, Payment, Plan } from './types/rows';
+import type { Company, Count, Payment, Plan, PlanDetails } from './types/rows';
+import { MODULES, everything, type ModuleKey, type Modules } from './modules';
 import type { Form } from './types/express';
 
 export type SubscriptionState = 'trial' | 'active' | 'expired' | 'suspended';
-import * as mailer from './mailer';
 
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS) || 14;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
@@ -19,7 +19,7 @@ const companyBySlug = (slug: string | null | undefined) => {
 };
 const planById = (id: number | string | undefined) => inPlatform(() => get<Plan>('SELECT * FROM plans WHERE id=?', Number(id) || 0)) || null;
 const plans = () => inPlatform(() => all<Plan>('SELECT * FROM plans ORDER BY price_month,id'));
-const payments = (companyId: number) => inPlatform(() => all<Payment & { plan: string }>('SELECT p.*, l.name plan FROM payments p JOIN plans l ON l.id=p.plan_id WHERE company_id=? ORDER BY p.id DESC', companyId));
+const payments = (companyId: number) => inPlatform(() => all<Payment & { plan: string }>('SELECT p.*, l.name plan FROM payments p JOIN plans l ON l.id=p.plan_id WHERE company_id=? ORDER BY p.created_at DESC, p.id DESC', companyId));
 
 // trial | active | expired | suspended
 function state(company: Company, today = T.today()): SubscriptionState {
@@ -98,31 +98,51 @@ function recordPayment(company: Company, { planId, months, amount, note, by }: {
   });
 }
 
-// One email to each company whose trial or subscription ends within 3 days.
-function sendRenewalReminders() {
-  if (!mailer.configured()) return 0;
-  const today = T.today(), soon = T.addDays(today, 3);
-  let n = 0;
-  for (const c of inPlatform(() => all<Company>("SELECT * FROM companies WHERE status='active'"))) {
-    const end = endsOn(c);
-    if (!end || end < today || end > soon || c.reminded_for === end || !c.contact_email) continue;
-    // Claimed and queued together, so overlapping runs send one email.
-    const claimed = inPlatform(() => tx(() => {
-      if (!Number(run('UPDATE companies SET reminded_for=? WHERE id=? AND (reminded_for IS NULL OR reminded_for<>?)', end, c.id, end).changes)) return false;
-      mailer.send({ to: c.contact_email, subject: `${c.name}: subscription ends on ${T.fmtDate(end)}`, text: `Hello ${c.contact_name || ''},\n\nThe subscription for ${c.name} ends on ${T.fmtDate(end)}. Please renew it to keep your staff's access.\n\n${mailer.signInLine(c)}\n` });
-      return true;
-    }));
-    if (claimed) n++;
-  }
-  return n;
+// ---- plan cards and the modules a plan includes
+const detailsOf = (planId: number) => inPlatform(() => get<PlanDetails>('SELECT * FROM plan_details WHERE plan_id=?', planId));
+const disabledIn = (d: Pick<PlanDetails, 'disabled_modules'> | undefined) => String(d?.disabled_modules || '').split(',').filter(Boolean);
+
+export interface PlanCard extends Plan {
+  tagline: string; original_price: number | null; save: number; off: number; features: string[]; sort_order: number;
+  modules: ModuleKey[]; ticks: string[];
 }
-function start() {
-  const tick = () => { try { sendRenewalReminders(); } catch (e) { console.error('[reminders]', (e as Error).message); } };
-  setTimeout(tick, 5000).unref();
-  setInterval(tick, 6 * 3600000).unref();
+
+// Plans as shown to people, in the order chosen by the main administrator. This order does not decide the trial plan.
+function planCards(offeredOnly = false): PlanCard[] {
+  const details = new Map(inPlatform(() => all<PlanDetails>('SELECT * FROM plan_details')).map((d) => [d.plan_id, d]));
+  return plans().filter((p) => !offeredOnly || p.active).map((p) => {
+    const d = details.get(p.id);
+    const off = disabledIn(d);
+    const included = MODULES.filter((m) => !off.includes(m.key));
+    const features = String(d?.features || '').split('\n').map((s) => s.trim()).filter(Boolean);
+    const original = d?.original_price && d.original_price > p.price_month ? d.original_price : null;
+    return {
+      ...p, tagline: d?.tagline || '', original_price: original,
+      save: original ? Math.round((original - p.price_month) * 100) / 100 : 0,
+      off: original ? Math.round(((original - p.price_month) / original) * 100) : 0,
+      features, sort_order: d?.sort_order || 0, modules: included.map((m) => m.key),
+      ticks: [`Up to ${p.max_staff} active staff`, ...included.map((m) => m.label), ...features],
+    };
+  }).sort((a, b) => a.sort_order - b.sort_order || a.price_month - b.price_month || a.id - b.id);
+}
+
+// What a company may use now. A free trial has every module; otherwise the company's plan decides.
+function modulesFor(company: Company | null): Modules {
+  const out = everything();
+  if (!company || state(company) === 'trial') return out;
+  for (const key of disabledIn(detailsOf(company.plan_id))) if (key in out) out[key as ModuleKey] = false;
+  return out;
+}
+const hasModule = (company: Company | null, key: ModuleKey) => modulesFor(company)[key];
+
+// Who a company writes to about its subscription.
+function contacts() {
+  const rows = inPlatform(() => all<{ key: string; value: string }>("SELECT key,value FROM settings WHERE key IN ('sales_name','sales_email','sales_phone')"));
+  const v = (k: string) => rows.find((r) => r.key === k)?.value || '';
+  return { name: v('sales_name'), email: v('sales_email') || process.env.SALES_EMAIL || '', phone: v('sales_phone') };
 }
 
 export {
   TRIAL_DAYS, companyById, companyBySlug, planById, plans, payments, state, usable, endsOn,
-  activeStaff, staffLimitError, validateSignup, createCompany, recordPayment, sendRenewalReminders, start,
+  activeStaff, staffLimitError, validateSignup, createCompany, recordPayment, detailsOf, planCards, modulesFor, hasModule, contacts,
 };

@@ -1,0 +1,35 @@
+<%- include('../partials/head') %>
+<p><a class="btn alt sm" href="/attendance">‹ Attendance</a></p>
+<div class="card">
+  <h2>1. Get the template</h2>
+  <p class="mute">Columns: <%= columns.join(', ') %>. Status is one of <%= statuses.join(', ') %> (empty means Present). CSV or Excel, up to <%= maxRows %> rows and 1 MB.</p>
+  <div class="row"><a class="btn alt" href="/attendance/import/template?format=xlsx">Excel template</a><a class="btn alt" href="/attendance/import/template?format=csv">CSV template</a></div>
+</div>
+<form class="card" method="post" action="/attendance/import" enctype="multipart/form-data">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <h2>2. Check, then import</h2>
+  <div class="field"><label for="file">File (.csv or .xlsx)</label><input id="file" type="file" name="file" accept=".csv,.xlsx" required></div>
+  <div class="field"><label class="inline-check"><input type="checkbox" name="overwrite" value="1" <%= overwrite ? 'checked' : '' %> data-confirm="Overwrite days that already have attendance? The recorded times will be replaced."> Overwrite days already recorded</label><div class="hint">Otherwise those days are skipped.</div></div>
+  <div class="row"><button class="btn alt" type="submit" name="action" value="check">Check file</button><button class="btn" type="submit" name="action" value="import">Import</button></div>
+  <p class="mute mb0">Checking writes nothing. One bad row means nothing is imported. Choose the file again before importing.</p>
+</form>
+<% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
+<% if (result) { %>
+<div class="card" id="result" role="status">
+  <% if (result.done) { %><h2>Import complete</h2>
+  <% } else if (result.errors.length) { %><h2><%= result.mode === 'import' ? 'Nothing was imported' : 'The file has problems' %></h2>
+  <% } else { %><h2>The file is ready to import</h2><% } %>
+  <p>Rows: <%= result.add %> new, <%= result.update %> replaced, <%= result.skip %> skipped (already recorded).</p>
+  <div class="grid g4">
+    <div class="stat info"><b><%= result.total %></b><span>Rows in the file</span></div>
+    <div class="stat ok"><b><%= result.add %></b><span><%= result.done ? 'Days added' : 'New days' %></span></div>
+    <div class="stat warn"><b><%= result.update %></b><span><%= result.done ? 'Days replaced' : 'To replace' %></span></div>
+    <div class="stat"><b><%= result.skip %></b><span><%= result.done ? 'Skipped' : 'To skip' %> (already recorded)</span></div>
+  </div>
+  <% if (result.errors.length) { %>
+  <ul class="problems"><% result.errors.slice(0, 200).forEach((e) => { %><li>Row <%= e.line %>: <%= e.message %></li><% }) %></ul>
+  <% if (result.errors.length > 200) { %><p class="mute">Showing 200 of <%= result.errors.length %> problem rows.</p><% } %>
+  <% } %>
+</div>
+<% } %>
+<%- include('../partials/foot') %>

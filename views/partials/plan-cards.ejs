@@ -1,0 +1,46 @@
+<%# Plan cards in one row that scrolls sideways. mode 'home' = visitors, 'billing' = a company's administrator (who also passes currentId and pending). %>
+<% const money = (n) => '₹' + Number(n).toLocaleString('en-IN'); const billing = mode === 'billing'; %>
+<div class="plans">
+  <div class="plans-nav" hidden>
+    <button type="button" class="btn alt sm" data-step="-1" aria-label="Previous plans">‹</button>
+    <button type="button" class="btn alt sm" data-step="1" aria-label="Next plans">›</button>
+  </div>
+  <div class="plans-track" tabindex="0" role="region" aria-label="Subscription plans, scrolls sideways">
+    <% plans.forEach((p) => { const current = billing && p.id === currentId; %>
+    <article class="plan<%= current ? ' current' : '' %>">
+      <h3><%= p.name %><% if (current) { %> <span class="badge b-warn">current</span><% } %></h3>
+      <p class="plan-tag"><%= p.tagline %></p>
+      <div class="plan-price">
+        <% if (p.original_price) { %><s><span class="sr">Original price </span><%= money(p.original_price) %></s><% } %>
+        <p><b><%= money(p.price_month) %></b> <span>per month</span></p>
+        <% if (p.save > 0) { %><p class="plan-save">You save <%= money(p.save) %> (<%= p.off %>% off)</p><% } %>
+      </div>
+      <ul class="plan-ticks"><% p.ticks.forEach((t) => { %><li><%= t %></li><% }) %></ul>
+      <div class="plan-cta">
+        <% if (!billing) { %>
+          <% if (signupOpen) { %><a class="btn amber block" href="/register">Register your company</a><% } %>
+        <% } else if (pending) { %>
+          <button type="button" class="btn amber block" disabled><%= pending.plan_id === p.id ? 'Requested' : 'A request is waiting' %></button>
+        <% } else { %>
+          <details>
+            <summary class="btn amber block">Request this plan</summary>
+            <form method="post" action="/billing/request">
+              <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="plan_id" value="<%= p.id %>">
+              <div class="field"><label for="months-<%= p.id %>">Months</label><input id="months-<%= p.id %>" type="number" name="months" min="1" max="36" value="1" required></div>
+              <div class="field"><label for="note-<%= p.id %>">Note (optional)</label><textarea id="note-<%= p.id %>" name="note" maxlength="500" rows="2"></textarea></div>
+              <button class="btn amber block" type="submit">Send request</button>
+            </form>
+          </details>
+        <% } %>
+      </div>
+    </article>
+    <% }) %>
+  </div>
+</div>
+<div class="sales">
+  <p>Payment is arranged with us directly; there is no online checkout.<% if (sales.name || sales.email || sales.phone) { %> Contact<%= sales.name ? ' ' + sales.name : ' us' %>:<% } %></p>
+  <% if (sales.email || sales.phone) { %><p class="sales-links">
+    <% if (sales.email) { %><a href="mailto:<%= sales.email %>"><%= sales.email %></a><% } %>
+    <% if (sales.phone) { %><a href="tel:<%= sales.phone.replace(/[^0-9+]/g, '') %>"><%= sales.phone %></a><% } %>
+  </p><% } %>
+</div>

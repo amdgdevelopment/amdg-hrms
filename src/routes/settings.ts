@@ -35,6 +35,12 @@ router.get('/settings', admin, (req, res) => {
 
 router.post('/settings/general', admin, (req, res) => {
   const b = req.body as Form & { org_name?: unknown; working_days?: string | string[] };
+  const before = allSettings();
+  // Settings of a module the plan leaves out are not on the form: they keep their value.
+  const keep = (keys: (keyof typeof before)[]) => keys.forEach((k) => { b[k] = k === 'location_check' || k === 'email_notifications' ? (before[k] === '1' ? '1' : '') : before[k]; });
+  if (!res.locals.modules.attendance) keep(['grace_minutes', 'half_day_hours', 'qr_refresh_seconds', 'location_check', 'location_radius_m', 'office_lat', 'office_lng', 'allowed_ip_prefixes']);
+  if (!res.locals.modules.leave) keep(['approval_mode']);
+  if (!res.locals.modules.email) keep(['email_notifications']);
   const errors: string[] = [];
   if (typeof b.org_name !== 'string' || !b.org_name.trim()) errors.push('Organisation name is required.');
   if (!/^\d{2}:\d{2}$/.test(b.office_start || '') || !/^\d{2}:\d{2}$/.test(b.office_end || '') || b.office_end! <= b.office_start!) errors.push('Office end time must be after the start time.');
@@ -54,7 +60,6 @@ router.post('/settings/general', admin, (req, res) => {
   const days = ([] as string[]).concat(b.working_days || []).map(Number).filter((n) => n >= 0 && n <= 6);
   if (!days.length) errors.push('Select at least one working day.');
   if (errors.length) { flash(req, 'err', errors.join(' ')); return res.redirect('/settings'); }
-  const before = allSettings();
   const set = { org_name: (b.org_name as string).trim().slice(0, 100), tagline: String(b.tagline || '').trim(), office_start: b.office_start, office_end: b.office_end, grace_minutes: grace, half_day_hours: half, working_days: days.join(','), qr_refresh_seconds: qrs, allowed_ip_prefixes: String(b.allowed_ip_prefixes || '').trim(), approval_mode: b.approval_mode, location_check: b.location_check ? '1' : '0', location_radius_m: radius, office_lat: oLat, office_lng: oLng, email_notifications: b.email_notifications ? '1' : '0' };
   for (const [k, v] of Object.entries(set)) setSetting(k, v);
   // The main administrator's lists and emails use the company record, so keep its name in step.

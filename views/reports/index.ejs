@@ -8,7 +8,7 @@
     ['yearly', 'Yearly attendance statement', 'Days present per month.', 'year'],
     ['leavebalance', 'Leave balance statement', 'Entitlement, used, pending and remaining.', 'year'],
     ['leaveregister', 'Leave applications register', 'All applications for a year.', 'year'],
-  ].forEach(([name, label, help, kind]) => { %>
+  ].filter(([name]) => modules[name.startsWith('leave') ? 'leave' : 'attendance']).forEach(([name, label, help, kind]) => { %>
   <form class="card" method="get" action="/reports/<%= name %>">
     <h2><%= label %></h2><p class="mute"><%= help %></p>
     <div class="form-grid">
@@ -21,7 +21,7 @@
     <div class="row">
       <button class="btn" type="submit">View</button>
       <% const can = name.startsWith('leave') ? canExportLeave : canExportAtt; %>
-      <% if (can) { %><button class="btn alt" type="submit" name="format" value="xlsx">Excel</button><button class="btn alt" type="submit" name="format" value="pdf">PDF</button><% } %>
+      <% if (can) { %><button class="btn alt" type="submit" name="format" value="xlsx">Excel</button><button class="btn alt" type="submit" name="format" value="csv">CSV</button><button class="btn alt" type="submit" name="format" value="pdf">PDF</button><% } %>
     </div>
   </form>
   <% }) %>

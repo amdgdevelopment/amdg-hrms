@@ -1,8 +1,8 @@
 <%- include('../partials/head') %>
 <% const days = String(s.working_days).split(','); %>
-<div class="tabs"><a href="#general">General</a><a href="#permissions">Permissions</a><a href="#sheet">Google Sheet</a><a href="#leave">Leave types</a><a href="#departments">Departments</a><a href="#designations">Designations</a><a href="#cleardata">Clear test data</a></div>
+<div class="tabs"><a href="#general">General</a><a href="#permissions">Permissions</a><% if (modules.sheets) { %><a href="#sheet">Google Sheet</a><% } %><% if (modules.leave) { %><a href="#leave">Leave types</a><% } %><a href="#departments">Departments</a><a href="#designations">Designations</a><a href="#cleardata">Clear test data</a></div>
 
-<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<% if (modules.attendance) { %><link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css"><% } %>
 <form class="card" id="general" method="post" action="/settings/general">
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <h2>Organisation &amp; attendance rules</h2>
@@ -12,15 +12,15 @@
     <div class="field"><label>Tagline</label><input name="tagline" value="<%= s.tagline %>"></div>
     <div class="field"><label>Office start</label><input type="time" name="office_start" value="<%= s.office_start %>" required></div>
     <div class="field"><label>Office end</label><input type="time" name="office_end" value="<%= s.office_end %>" required></div>
-    <div class="field"><label>Grace period (minutes)</label><input type="number" name="grace_minutes" min="0" max="180" value="<%= s.grace_minutes %>"><div class="hint">Check-in after start + grace is "Late Arrival".</div></div>
-    <div class="field"><label>Half-day if worked less than (hours)</label><input type="number" step="0.5" name="half_day_hours" min="1" max="12" value="<%= s.half_day_hours %>"></div>
+    <% if (modules.attendance) { %><div class="field"><label>Grace period (minutes)</label><input type="number" name="grace_minutes" min="0" max="180" value="<%= s.grace_minutes %>"><div class="hint">Check-in after start + grace is "Late Arrival".</div></div>
+    <div class="field"><label>Half-day if worked less than (hours)</label><input type="number" step="0.5" name="half_day_hours" min="1" max="12" value="<%= s.half_day_hours %>"></div><% } %>
     <div class="field full"><label>Working days</label><div class="row">
       <% [[1,'Mon'],[2,'Tue'],[3,'Wed'],[4,'Thu'],[5,'Fri'],[6,'Sat'],[0,'Sun']].forEach(([n, l]) => { %><label class="inline-check"><input type="checkbox" name="working_days" value="<%= n %>" <%= days.includes(String(n)) ? 'checked' : '' %>> <%= l %></label><% }) %></div></div>
-    <div class="field"><label>QR refresh (seconds, 30–60)</label><input type="number" name="qr_refresh_seconds" min="30" max="60" value="<%= s.qr_refresh_seconds %>"></div>
-    <div class="field"><label>Leave approval workflow</label><select name="approval_mode">
+    <% if (modules.attendance) { %><div class="field"><label>QR refresh (seconds, 30–60)</label><input type="number" name="qr_refresh_seconds" min="30" max="60" value="<%= s.qr_refresh_seconds %>"></div><% } %>
+    <% if (modules.leave) { %><div class="field"><label>Leave approval workflow</label><select name="approval_mode">
       <option value="two_level" <%= s.approval_mode === 'two_level' ? 'selected' : '' %>>Assistant Director reviews → Director approves (recommended)</option>
-      <option value="either" <%= s.approval_mode === 'either' ? 'selected' : '' %>>Either Assistant Director or Director can approve</option></select></div>
-    <div class="field"><label class="inline-check"><input type="checkbox" name="location_check" value="1" <%= s.location_check === '1' ? 'checked' : '' %>> Require staff to be near the QR screen</label><div class="hint">The Administrator's QR screen shares its location; a scan only counts if the phone is within the distance below. Needs HTTPS (the portal's secure address).</div></div>
+      <option value="either" <%= s.approval_mode === 'either' ? 'selected' : '' %>>Either Assistant Director or Director can approve</option></select></div><% } %>
+    <% if (modules.attendance) { %><div class="field"><label class="inline-check"><input type="checkbox" name="location_check" value="1" <%= s.location_check === '1' ? 'checked' : '' %>> Require staff to be near the QR screen</label><div class="hint">The Administrator's QR screen shares its location; a scan only counts if the phone is within the distance below. Needs HTTPS (the portal's secure address).</div></div>
     <div class="field"><label>Fixed office location (optional)</label>
       <div class="row"><input class="grow" name="office_lat" inputmode="decimal" placeholder="Latitude, e.g. 23.022500" value="<%= s.office_lat || '' %>"><input class="grow" name="office_lng" inputmode="decimal" placeholder="Longitude, e.g. 72.571400" value="<%= s.office_lng || '' %>"></div>
       <div class="hint">If filled in, staff are measured against this point and the QR screen's own location is ignored (a desktop PC often guesses it wrongly by kilometres). Easiest: pick it on the map below. You can also type the two numbers. Leave both empty to use the QR screen's location.</div></div>
@@ -36,9 +36,9 @@
       <div id="omResults" class="card" hidden style="padding:.4rem;margin-bottom:.5rem"></div>
       <div id="officeMap" class="officemap" role="application" aria-label="Map for choosing the office location"></div>
       <div class="hint" id="omHint">Click the map or drag the pin to set the fixed office location, then click <b>Save settings</b>. The green ring is the allowed distance. Map by OpenStreetMap.</div>
-    </div>
-    <div class="field full"><label class="inline-check"><input type="checkbox" name="email_notifications" value="1" <%= s.email_notifications === '1' ? 'checked' : '' %>> Also send notifications by email</label><div class="hint">Leave approvals, announcements, documents and calendar entries are emailed to staff who have an email address.</div></div>
-    <div class="field full"><label>Office network check (optional)</label><input name="allowed_ip_prefixes" value="<%= s.allowed_ip_prefixes %>" placeholder="e.g. 192.168.1. , 10.0.0."><div class="hint">Comma-separated address prefixes. When set, attendance can only be marked from those networks. Leave empty to allow any. Approved off-site duty is recorded by Administration as a manual entry.</div></div>
+    </div><% } %>
+    <% if (modules.email) { %><div class="field full"><label class="inline-check"><input type="checkbox" name="email_notifications" value="1" <%= s.email_notifications === '1' ? 'checked' : '' %>> Also send notifications by email</label><div class="hint">New announcements and approved leave are emailed to staff who have an email address. Everything else stays in the portal.</div></div><% } %>
+    <% if (modules.attendance) { %><div class="field full"><label>Office network check (optional)</label><input name="allowed_ip_prefixes" value="<%= s.allowed_ip_prefixes %>" placeholder="e.g. 192.168.1. , 10.0.0."><div class="hint">Comma-separated address prefixes. When set, attendance can only be marked from those networks. Leave empty to allow any. Approved off-site duty is recorded by Administration as a manual entry.</div></div><% } %>
   </div>
   <button class="btn" type="submit">Save settings</button>
 </form>
@@ -56,6 +56,7 @@
   <button class="btn mt" type="submit">Save permissions</button>
 </form>
 
+<% if (modules.sheets) { %>
 <div class="card" id="sheet">
   <h2>Google Sheet (attendance)</h2>
   <p>Status: <% if (!sync.configured) { %><span class="badge b-warn">Not connected</span><% } else { %><span class="badge b-ok">Connected</span> <%= sync.pending %> waiting<% } %> <% if (sync.lastError) { %><br><small class="mute">Last error: <%= sync.lastError %></small><% } %></p>
@@ -74,6 +75,8 @@
   </div>
 </div>
 
+<% } %>
+<% if (modules.leave) { %>
 <div class="card" id="leave">
   <h2>Leave types &amp; entitlements</h2>
   <div class="tbl-wrap"><table>
@@ -104,6 +107,7 @@
   </form>
 </div>
 
+<% } %>
 <div class="grid g2">
 <% [['departments', 'Departments', departments], ['designations', 'Designations', designations]].forEach(([key, label, list]) => { %>
   <div class="card" id="<%= key %>">
@@ -140,4 +144,4 @@
   </div>
   <button class="btn danger" type="submit" data-confirm="Permanently delete the ticked data? This cannot be undone.">Clear the ticked data</button>
 </form><% } %>
-<%- include('../partials/foot', { scripts: ['../vendor/leaflet/leaflet.js', 'office-map.js'] }) %>
+<%- include('../partials/foot', { scripts: modules.attendance ? ['../vendor/leaflet/leaflet.js', 'office-map.js'] : [] }) %>

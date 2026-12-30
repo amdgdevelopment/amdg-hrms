@@ -1,8 +1,11 @@
 <%- include('../partials/head') %>
 <div class="row between" style="margin-bottom:1rem">
   <div class="row"><a class="btn alt sm" href="?month=<%= prev %>">‹ <%= T.monthLabel(prev) %></a><b><%= T.monthLabel(ym) %></b><a class="btn alt sm" href="?month=<%= next %>"><%= T.monthLabel(next) %> ›</a></div>
-  <div class="row"><a class="btn alt sm" href="/corrections">Request correction</a><a class="btn alt sm" href="/reports/register?month=<%= ym %>">My register</a></div>
+  <div class="row"><a class="btn alt sm" href="/corrections">Request correction</a><% if (modules.reports) { %><a class="btn alt sm" href="/reports/register?month=<%= ym %>">My register</a><% } %></div>
 </div>
+<% if (canExport) { const x = '/attendance/export?from=' + ym + '-01&to=' + T.monthDates(ym).slice(-1)[0] + '&format='; %>
+<div class="row" style="margin-bottom:1rem"><span class="mute">Export <%= T.monthLabel(ym) %></span><a class="btn alt sm" href="<%= x %>xlsx">Excel</a><a class="btn alt sm" href="<%= x %>csv">CSV</a><a class="btn alt sm" href="<%= x %>pdf">PDF</a></div>
+<% } %>
 <div class="grid g4" style="margin-bottom:1rem">
   <div class="stat ok"><b><%= totals.present %></b><span>Days present</span></div>
   <div class="stat warn"><b><%= totals.LT %></b><span>Late</span></div>

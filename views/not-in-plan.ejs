@@ -1,0 +1,11 @@
+<%- include('partials/head') %>
+<div class="card narrow">
+  <h2><%= feature %> is not in your plan</h2>
+  <p>Your company's current plan does not include this. Nothing has been deleted: the data is kept and comes back when a plan with this feature is active.</p>
+  <% if (user.role !== 'admin') { %><p class="mute">Ask your company administrator if you need it.</p><% } %>
+  <div class="row">
+    <% if (user.role === 'admin') { %><a class="btn amber" href="/billing">See plans</a><% } %>
+    <a class="btn alt" href="/">Go to dashboard</a>
+  </div>
+</div>
+<%- include('partials/foot') %>

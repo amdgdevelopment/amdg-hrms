@@ -1,3 +1,4 @@
+<% if (typeof modules === 'undefined' || modules.announcements) { %>
 <div class="card">
   <h2>Announcements</h2>
   <% if (!announcements.length) { %><span class="mute">No announcements.</span><% } %>
@@ -7,6 +8,7 @@
   <% }) %>
   <a class="card-link" href="/announcements">All announcements</a>
 </div>
+<% } %>
 <div class="card">
   <h2>Upcoming</h2>
   <% if (!upcoming.length) { %><span class="mute">Nothing scheduled.</span><% } %>

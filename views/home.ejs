@@ -32,7 +32,7 @@
       <article><h3>Leave</h3><p>Staff apply online, the director or assistant director approves, and balances update.</p></article>
       <article><h3>Calendar and announcements</h3><p>Publish holidays, events and notices to everyone in the company.</p></article>
       <article><h3>ID cards and reports</h3><p>Digital ID cards, and attendance and leave reports you can export to Excel or PDF.</p></article>
-      <article><h3>Email notifications</h3><p>Account details, leave decisions and announcements can also go out by email.</p></article>
+      <article><h3>Email notifications</h3><p>New announcements and approved leave can also be emailed, along with account and sign-in messages.</p></article>
       <article><h3>Audit log</h3><p>A record of who changed what, visible to the company administrator.</p></article>
     </div>
   </section>
@@ -58,12 +58,7 @@
 
   <section class="home-sec" id="plans">
     <h2>Plans</h2>
-    <div class="home-grid three swipe">
-      <% plans.forEach((p) => { %><article class="home-plan"><h3><%= p.name %></h3>
-        <p class="home-price">₹<%= Number(p.price_month).toLocaleString('en-IN') %> <small>per month</small></p>
-        <p>Up to <%= p.max_staff %> active staff</p></article><% }) %>
-    </div>
-    <p class="home-note">Payment is arranged with us directly; there is no online checkout.<% if (salesEmail) { %> Write to <a href="mailto:<%= salesEmail %>"><%= salesEmail %></a>.<% } %></p>
+    <%- include('partials/plan-cards', { mode: 'home' }) %>
   </section>
 
   <footer class="home-foot">© <%= T.today().slice(0, 4) %> <%= platformName %></footer>

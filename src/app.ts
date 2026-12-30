@@ -13,6 +13,7 @@ import * as saas from './saas';
 import secret from './secret';
 import * as auth from './auth';
 import * as notify from './notify';
+import * as modules from './modules';
 import platformRoutes from './routes/platform';
 import registerRoutes from './routes/register';
 import recoveryRoutes, { platformRecovery } from './routes/recovery';
@@ -86,7 +87,13 @@ app.use((req, res, next) => {
   res.locals.flash = req.session.flash || null;
   delete req.session.flash;
   res.locals.unread = req.user ? notify.unreadCount(req.user.id) : 0;
-  res.locals.subscription = req.company ? { state: saas.state(req.company), ends: saas.endsOn(req.company) } : null;
+  if (req.company) {
+    const state = saas.state(req.company), ends = saas.endsOn(req.company);
+    // "soon": a paid subscription ending within 3 days (a trial always shows its banner).
+    res.locals.subscription = { state, ends, soon: state === 'active' && !!ends && ends <= T.addDays(T.today(), 3) };
+  } else res.locals.subscription = null;
+  // The main administrator in support mode has every module.
+  res.locals.modules = req.support ? modules.everything() : saas.modulesFor(req.company);
   res.locals.title = '';
   // Address a self-registered company still has to verify (see verification.ts), else null. Support mode is exempt.
   res.locals.unverified = req.company && req.user && !req.support ? verification.unverified(req.company.id)?.email || null : null;
@@ -115,15 +122,21 @@ app.use(authRoutes);
 app.use(recoveryRoutes);
 // Public homepage. Signed-in users fall through to their dashboard.
 app.get('/', (req, res, next) => (req.user ? next() : res.render('home', {
-  title: 'Home', days: saas.TRIAL_DAYS, plans: saas.plans().filter((p) => p.active), salesEmail: process.env.SALES_EMAIL || '',
+  title: 'Home', days: saas.TRIAL_DAYS, plans: saas.planCards(true), salesEmail: saas.contacts().email, sales: saas.contacts(),
 })));
 app.use(auth.requireLogin);
 
 // Suspended or unpaid companies can sign in and see why, but not use the portal. The main administrator always can.
 app.use((req, res, next) => {
-  if (req.support || saas.usable(req.company!) || req.path === '/billing') return next();
+  if (req.support || saas.usable(req.company!) || ['/billing', '/billing/request', '/billing/request/cancel'].includes(req.path)) return next();
   const why = saas.state(req.company!) === 'suspended' ? 'This company account is suspended.' : 'The trial or subscription for this company has ended.';
   res.status(402).render('blocked', { title: 'Subscription needed', why });
+});
+// Modules the plan does not include are refused here, by address. Their data is kept.
+app.use((req, res, next) => {
+  const missing = modules.needs(req.path).find((key) => !res.locals.modules[key]);
+  if (!missing) return next();
+  res.status(403).render('not-in-plan', { title: 'Not in your plan', feature: modules.label(missing) });
 });
 app.use(billingRoutes);
 app.use(dashboardRoutes);

@@ -13,6 +13,19 @@ export interface PlatformAdmin {
   id: number; name: string; email: string; password_hash: string; must_change: number; created_at: string | null;
 }
 export interface Plan { id: number; name: string; max_staff: number; price_month: number; active: number }
+export interface PlanDetails {
+  id: number; plan_id: number; tagline: string | null; original_price: number | null; features: string | null;
+  disabled_modules: string | null; sort_order: number;
+}
+export interface PlanRequest {
+  id: number; company_id: number; plan_id: number; months: number; note: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'; requested_by: string | null; created_at: string | null;
+  decided_by: string | null; decided_at: string | null;
+}
+export interface ImportBatch {
+  id: number; filename: string | null; rows_count: number; total: number; created_by: string | null; created_at: string | null;
+  undone_by: string | null; undone_at: string | null;
+}
 export interface Company {
   id: number; slug: string; name: string; status: 'active' | 'suspended'; plan_id: number;
   trial_ends: string | null; paid_until: string | null; contact_name: string | null; contact_email: string | null;

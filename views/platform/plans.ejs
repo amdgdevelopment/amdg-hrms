@@ -1,24 +1,28 @@
 <%- include('_head') %>
-<div class="card">
-  <h2>Subscription plans</h2>
-  <p class="mute">The staff limit counts active accounts, administrators included.</p>
-  <% plans.forEach((p) => { %>
-  <form class="filters" method="post" action="/platform/plans/<%= p.id %>">
-    <input type="hidden" name="_csrf" value="<%= csrf %>">
-    <div class="grow"><label for="name-<%= p.id %>">Name</label><input id="name-<%= p.id %>" name="name" value="<%= p.name %>" required></div>
-    <div><label for="max-<%= p.id %>">Staff limit</label><input id="max-<%= p.id %>" type="number" name="max_staff" min="1" value="<%= p.max_staff %>" required></div>
-    <div><label for="price-<%= p.id %>">₹ per month</label><input id="price-<%= p.id %>" type="number" name="price_month" min="0" step="0.01" value="<%= p.price_month %>" required></div>
-    <label class="inline-check"><input type="checkbox" name="active" <%= p.active ? 'checked' : '' %>> Offered</label>
-    <button class="btn alt" type="submit">Save</button>
+<h1 class="page-title">Subscription plans</h1>
+<p class="mute">The staff limit counts active accounts, administrators included. Position sets the card order (lowest first); free trials still use the cheapest offered plan. A free trial has every module. <a href="/platform/requests#contact">Edit the sales contact</a>.</p>
+<div class="grid g2 plan-edit">
+<% const list = plans.concat([null]);
+   list.forEach((p) => { const k = p ? p.id : 'new'; %>
+  <form class="card" method="post" action="<%= p ? '/platform/plans/' + p.id : '/platform/plans' %>"<% if (p && p.companies) { %> data-confirm="<%= p.companies %> company(ies) use the <%= p.name %> plan. Save these changes for them?"<% } %>>
+    <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="has_modules" value="1">
+    <h2><%= p ? p.name : 'Add a plan' %></h2>
+    <% if (p) { %><p class="mute">Used by <%= p.companies %> company(ies).</p><% } %>
+    <div class="form-grid">
+      <div class="field"><label for="name-<%= k %>">Name</label><input id="name-<%= k %>" name="name" value="<%= p ? p.name : '' %>" maxlength="60" required></div>
+      <div class="field"><label for="max-<%= k %>">Staff limit</label><input id="max-<%= k %>" type="number" name="max_staff" min="1" value="<%= p ? p.max_staff : '' %>" required></div>
+      <div class="field"><label for="price-<%= k %>">Price per month (₹)</label><input id="price-<%= k %>" type="number" name="price_month" min="0" step="0.01" value="<%= p ? p.price_month : '' %>" required></div>
+      <div class="field"><label for="orig-<%= k %>">Original price (₹, optional)</label><input id="orig-<%= k %>" type="number" name="original_price" min="0" step="0.01" value="<%= p && p.original_price !== null ? p.original_price : '' %>"><div class="hint">Shown struck through when higher than the price.</div></div>
+      <div class="field full"><label for="tag-<%= k %>">Tagline</label><input id="tag-<%= k %>" name="tagline" value="<%= p ? p.tagline : '' %>" maxlength="120"></div>
+      <div class="field full"><label for="feat-<%= k %>">Extra features, one per line</label><textarea id="feat-<%= k %>" name="features" rows="4"><%= p ? p.features.join('\n') : '' %></textarea></div>
+      <div class="field"><label for="order-<%= k %>">Position</label><input id="order-<%= k %>" type="number" name="sort_order" min="0" max="999" value="<%= p ? p.sort_order : 0 %>"></div>
+      <% if (p) { %><div class="field"><label class="inline-check"><input type="checkbox" name="active" <%= p.active ? 'checked' : '' %>> Offered</label></div><% } %>
+      <fieldset class="field full"><legend>Modules included</legend><div class="row">
+        <% modules.forEach((m) => { %><label class="inline-check"><input type="checkbox" name="modules" value="<%= m.key %>" <%= !p || p.modules.includes(m.key) ? 'checked' : '' %>> <%= m.label %></label><% }) %>
+      </div></fieldset>
+    </div>
+    <button class="btn<%= p ? ' alt' : '' %>" type="submit"><%= p ? 'Save ' + p.name : 'Add plan' %></button>
   </form>
-  <% }) %>
-  <h3 class="mt">Add a plan</h3>
-  <form class="filters" method="post" action="/platform/plans">
-    <input type="hidden" name="_csrf" value="<%= csrf %>">
-    <div class="grow"><label for="new-name">Name</label><input id="new-name" name="name" required></div>
-    <div><label for="new-max">Staff limit</label><input id="new-max" type="number" name="max_staff" min="1" required></div>
-    <div><label for="new-price">₹ per month</label><input id="new-price" type="number" name="price_month" min="0" step="0.01" required></div>
-    <button class="btn" type="submit">Add</button>
-  </form>
+<% }) %>
 </div>
 <%- include('_foot') %>

@@ -32,6 +32,7 @@ function storeFile(file: Express.Multer.File) {
   return name;
 }
 const photoUpload = makeUpload({ kinds: ['.jpg', '.jpeg', '.png', '.webp'], maxMb: 3 });
+const importUpload = makeUpload({ kinds: ['.csv', '.xlsx'], maxMb: 1 });
 const docUpload = makeUpload({ kinds: ['.pdf', '.jpg', '.jpeg', '.png', '.doc', '.docx'], maxMb: 4 });
 
 // Staff photos are stored as 3:4 portraits (600 x 800 JPEG). The browser lets the user frame the crop;
@@ -81,4 +82,4 @@ const intParam = (v: unknown) => (/^\d{1,9}$/.test(one(v)) ? Number(one(v)) : 0)
 
 function flash(req: Request, type: 'ok' | 'err', msg: string) { req.session.flash = { type, msg }; }
 
-export { one, intParam, UPLOAD_DIR, MIME, storeFile, photoUpload, docUpload, safeUpload, canSeeAll, visibleEmployeeIds, dateParam, lists, flash };
+export { one, intParam, UPLOAD_DIR, MIME, storeFile, photoUpload, docUpload, importUpload, safeUpload, canSeeAll, visibleEmployeeIds, dateParam, lists, flash };

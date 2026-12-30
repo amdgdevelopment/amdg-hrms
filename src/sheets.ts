@@ -5,6 +5,7 @@ import T from './time';
 import type { Attendance, Company, Count, SheetQueueEntry } from './types/rows';
 import * as punchLib from './punches';
 import * as tenant from './tenant';
+import * as saas from './saas';
 let waitUntil: ((p: Promise<unknown>) => void) | null = null;
 try { ({ waitUntil } = require('@vercel/functions') as typeof import('@vercel/functions')); } catch { /* not on Vercel */ }
 // On serverless the function may freeze once the response is sent, so keep it alive until the sheet send finishes.
@@ -52,15 +53,23 @@ async function post(payload: { action: 'upsert' | 'clear' | 'ping'; row?: Return
   return j;
 }
 
-function enqueue(attId: number) {
-  run('INSERT INTO sheet_sync_queue(attendance_id,created_at) VALUES(?,?)', attId, T.stamp());
+const included = () => saas.hasModule(tenant.current(), 'sheets');
+// Queues many rows at once and sends them in one background run.
+function enqueueMany(ids: number[]) {
+  if (!ids.length || !included()) return;
+  const now = T.stamp();
+  for (let i = 0; i < ids.length; i += 200) {
+    const part = ids.slice(i, i + 200);
+    run(`INSERT INTO sheet_sync_queue(attendance_id,created_at) VALUES ${part.map(() => '(?,?)').join(',')}`, ...part.flatMap((id) => [id, now]));
+  }
   background(flush());
 }
+const enqueue = (attId: number) => enqueueMany([attId]);
 
 const flushing = new Set<string>(); // companies being sent right now
 async function flush() {
   const key = tenant.key();
-  if (flushing.has(key) || !config().url) return { sent: 0 };
+  if (flushing.has(key) || !config().url || !included()) return { sent: 0 };
   flushing.add(key);
   let sent = 0;
   try {
@@ -115,4 +124,4 @@ function flushAll() {
 }
 function start() { setInterval(() => { try { flushAll(); } catch (e) { console.error('[sheets]', (e as Error).message); } }, 120000).unref(); }
 
-export { enqueue, flush, status, test, clearSheet, requeueMonth, start };
+export { enqueue, enqueueMany, flush, status, test, clearSheet, requeueMonth, start };

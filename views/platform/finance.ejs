@@ -1,0 +1,44 @@
+<%- include('_head') %>
+<% const inr = (n) => '₹' + Number(n).toLocaleString('en-IN');
+   const exportLinks = (statement) => ['xlsx', 'csv', 'pdf'].map((format) => ({ format, label: { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF' }[format], href: '/platform/finance/export?' + (qs ? qs + '&' : '') + 'statement=' + statement + '&format=' + format }));
+   const sortLink = (key) => { const q = new URLSearchParams(qs); q.set('sort', key); q.set('dir', f.sort === key && f.dir === 'desc' ? 'asc' : 'desc'); return '/platform/finance?' + q + '#ledger'; };
+   const groupName = { month: 'Month', quarter: 'Quarter', fy: 'Financial year' }[f.group]; %>
+<div class="row between page-head"><h1 class="page-title">Finance</h1><a class="btn amber" href="/platform/finance/import">Import past payments</a></div>
+<form class="card filters" method="get" action="/platform/finance">
+  <div><label for="from">From</label><input id="from" type="date" name="from" value="<%= f.from %>"></div>
+  <div><label for="to">To</label><input id="to" type="date" name="to" value="<%= f.to %>"></div>
+  <div><label for="fy">Financial year</label><select id="fy" name="fy"><option value="">All</option><% years.forEach((y) => { %><option value="<%= y.value %>" <%= f.fy === y.value ? 'selected' : '' %>><%= y.label %></option><% }) %></select></div>
+  <div><label for="company">Company</label><select id="company" name="company"><option value="">All</option><% companies.forEach((c) => { %><option value="<%= c.id %>" <%= f.company === c.id ? 'selected' : '' %>><%= c.name %></option><% }) %></select></div>
+  <div><label for="plan">Plan</label><select id="plan" name="plan"><option value="">All</option><% plans.forEach((p) => { %><option value="<%= p.id %>" <%= f.plan === p.id ? 'selected' : '' %>><%= p.name %></option><% }) %></select></div>
+  <div><label for="group">Group by</label><select id="group" name="group"><option value="month" <%= f.group === 'month' ? 'selected' : '' %>>Month</option><option value="quarter" <%= f.group === 'quarter' ? 'selected' : '' %>>Quarter</option><option value="fy" <%= f.group === 'fy' ? 'selected' : '' %>>Financial year</option></select></div>
+  <input type="hidden" name="sort" value="<%= f.sort %>"><input type="hidden" name="dir" value="<%= f.dir %>">
+  <button class="btn" type="submit">Apply</button><a class="btn alt" href="/platform/finance">Reset</a>
+  <small class="full-line">From and To take priority over the financial year (April to March).</small>
+</form>
+<div class="grid g4">
+  <div class="stat ok"><b><%= inr(total.amount) %></b><span>Collected<%= range.from || range.to ? ' in the chosen period' : ', all time' %></span></div>
+  <div class="stat"><b><%= total.count %></b><span>Payments</span></div>
+  <div class="stat warn"><b><%= inr(estimatedMonthly) %></b><span>Estimated monthly (today, at plan prices)</span></div>
+  <div class="stat info"><b><%= counts.active %></b><span>Paying of <%= counts.total %> companies (<%= counts.trial %> trial, <%= counts.expired %> expired, <%= counts.suspended %> suspended)</span></div>
+</div>
+<div class="grid g2 mt">
+  <% [['period', 'Collections by ' + groupName.toLowerCase(), groupName, byPeriod], ['company', 'Collections by company', 'Company', byCompany], ['plan', 'Collections by plan', 'Plan', byPlan]].forEach(([kind, heading, column, list]) => { %>
+  <div class="card flat">
+    <div class="card-head"><h2><%= heading %></h2><div class="row"><% exportLinks(kind).forEach((x) => { %><a class="btn alt sm" href="<%= x.href %>" aria-label="<%= heading %> as <%= x.label %>"><%= x.label %></a><% }) %></div></div>
+    <% if (!list.length) { %><div class="empty">No payments match.</div><% } else { %><div class="tbl-wrap"><table><tr><th><%= column %></th><th class="num">Payments</th><th class="num">Months</th><th class="num">Amount</th></tr>
+      <% list.forEach((t) => { %><tr><td><%= t.label %></td><td class="num"><%= t.count %></td><td class="num"><%= t.months %></td><td class="num"><%= inr(t.amount) %></td></tr><% }) %></table></div><% } %>
+  </div>
+  <% }) %>
+  <%- include('../partials/chart', { title: 'New companies per month', note: 'Last 12 months, not filtered', kind: 'columns', items: signups.map((c) => ({ label: c.label, short: c.label.slice(0, 3), value: c.count, text: String(c.count) })) }) %>
+</div>
+<div class="card flat" id="ledger">
+  <div class="card-head"><h2>Payment ledger</h2><div class="row"><% exportLinks('ledger').forEach((x) => { %><a class="btn alt sm" href="<%= x.href %>" aria-label="Payment ledger as <%= x.label %>"><%= x.label %></a><% }) %></div></div>
+  <% if (!rows.length) { %><div class="empty">No payments match.</div><% } else { %><div class="tbl-wrap"><table>
+    <tr><% [['date', 'Date'], ['company', 'Company'], ['plan', 'Plan'], ['months', 'Months'], ['amount', 'Amount'], ['until', 'Paid until']].forEach(([key, label]) => { %>
+      <th class="<%= key === 'months' || key === 'amount' ? 'num' : '' %>"<%- f.sort === key ? ' aria-sort="' + (f.dir === 'asc' ? 'ascending' : 'descending') + '"' : '' %>><a class="sort" href="<%= sortLink(key) %>"><%= label %><%= f.sort === key ? (f.dir === 'asc' ? ' ▲' : ' ▼') : '' %></a></th>
+    <% }) %><th>Recorded by</th><th>Note</th></tr>
+    <% rows.forEach((r) => { %><tr><td><%= T.fmtDate(r.date) %></td><td><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></td><td><%= r.plan %></td><td class="num"><%= r.months %></td><td class="num"><%= inr(r.amount) %></td><td><%= T.fmtDate(r.paid_until) %></td><td><%= r.recorded_by %></td><td><% if (r.imported) { %><span class="badge b-info">imported</span> <% } %><%= r.note %></td></tr><% }) %>
+  </table></div><% } %>
+</div>
+<%- include('renewals') %>
+<%- include('_foot') %>

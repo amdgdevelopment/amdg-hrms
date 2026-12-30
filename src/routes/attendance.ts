@@ -1,11 +1,15 @@
 import { Router } from 'express';
 const router = Router();
 import QRCode from 'qrcode';
-import { get, all, run, tx, setting } from '../db';
+import { get, all, run, tx, setting, hasPerm } from '../db';
 import { requireRole } from '../auth';
 import { audit } from '../audit';
 import { notify, notifyRole } from '../notify';
-import { lists, flash, intParam } from '../util';
+import { lists, flash, intParam, one, importUpload, safeUpload } from '../util';
+import * as kit from '../reportKit';
+import * as sheetFile from '../sheetFile';
+import * as attImport from '../attendanceImport';
+import type { Settings } from '../db';
 import * as qr from '../qr';
 import * as att from '../attendanceStatus';
 import * as sheets from '../sheets';
@@ -21,7 +25,9 @@ import type { Attendance, AttendanceSession, Correction, Count, Employee, Id } f
 import type { Form, SessionUser } from '../types/express';
 
 const viewers = requireRole('admin', 'director', 'asst_director');
-const STATUSES = ['Present', 'Half Day', 'Official Duty', 'Work From Home'];
+const STATUSES = attImport.STATUSES;
+// Register codes a list can be filtered by.
+const statusFilter = (v: unknown) => (one(v) !== '-' && Object.hasOwn(att.CODES, one(v)) ? one(v) as att.Code : '');
 
 // ------------------------------------------------------------ staff scans the QR (camera app or the in-portal scanner)
 const showResult = (res: Response, ok: boolean, title: string, message: string | undefined, extra: { time?: string } = {}): void => res.status(ok ? 200 : 400).render('scan-result', { title: 'Attendance', ok, heading: title, message, ...extra });
@@ -158,6 +164,7 @@ router.get('/attendance', (req, res) => {
   const date = T.isDate(req.query.date) ? req.query.date : T.today();
   const dept = intParam(req.query.dept);
   const q = String(req.query.q || '').trim();
+  const status = statusFilter(req.query.status);
   const where = ['u.status=\'active\'', 'e.track_attendance=1'], p: SqlParam[] = [];
   if (dept) { where.push('e.department_id=?'); p.push(dept); }
   if (q) { where.push('(e.name LIKE ? OR e.emp_code LIKE ?)'); p.push(`%${q}%`, `%${q}%`); }
@@ -176,7 +183,79 @@ router.get('/attendance', (req, res) => {
     if (cell.att && cell.att.check_in && !cell.att.check_out) c.notOut++;
     return { ...e, ...cell };
   });
-  res.render('attendance/dashboard', { title: 'Attendance', date, dept, q, rows, c, CODES: att.CODES, sync: req.user!.role === 'admin' ? sheets.status() : null, ...lists() });
+  const shown = status ? rows.filter((r) => r.code === status) : rows;
+  res.render('attendance/dashboard', { title: 'Attendance', date, dept, q, status, canExport: canExport(req, res), rows: shown, c, CODES: att.CODES, sync: req.user!.role === 'admin' ? sheets.status() : null, ...lists() });
+});
+
+// ------------------------------------------------------------ export, with the screen's filters (staff: own rows only)
+const canExport = (req: Request, res: Response) => hasPerm(req.user!.role, 'export_attendance') && !!res.locals.modules.reports;
+const realDate = (s: unknown): s is string => T.isDate(s) && T.addDays(s, 0) === s;
+
+router.get('/attendance/export', (req, res) => {
+  const refuse = (code: number, message: string) => res.status(code).render('error', { title: code === 403 ? 'Not allowed' : 'Export', message });
+  if (!hasPerm(req.user!.role, 'export_attendance')) return refuse(403, 'Exporting is not enabled for your role. Ask Administration.');
+  const format = one(req.query.format);
+  if (!['csv', 'xlsx', 'pdf'].includes(format)) return refuse(422, 'Choose Excel, CSV or PDF.');
+  const from = one(req.query.from) || one(req.query.date) || T.today();
+  const to = one(req.query.to) || from;
+  if (!realDate(from) || !realDate(to) || to < from || T.spanDays(from, to) > 31) return refuse(422, 'Choose a date range of at most 31 days.');
+  const status = statusFilter(req.query.status);
+  const staff = req.user!.role === 'staff';
+  const dept = staff ? 0 : intParam(req.query.dept);
+  const q = staff ? '' : one(req.query.q).trim();
+  const where: string[] = [], p: SqlParam[] = [];
+  if (staff) { where.push('e.id=?'); p.push(req.user!.employee_id); }
+  else {
+    where.push("e.track_attendance=1 AND (u.status='active' OR EXISTS (SELECT 1 FROM attendance a WHERE a.employee_id=e.id AND a.date BETWEEN ? AND ?))");
+    p.push(from, to);
+  }
+  if (dept) { where.push('e.department_id=?'); p.push(dept); }
+  if (q) { where.push('(e.name LIKE ? OR e.emp_code LIKE ?)'); p.push(`%${q}%`, `%${q}%`); }
+  const emps = all<Listed>(
+    `SELECT e.id,e.emp_code,e.name,d.name department,g.name designation FROM employees e
+       JOIN users u ON u.employee_id=e.id LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN designations g ON g.id=e.designation_id
+      WHERE ${where.join(' AND ')} ORDER BY e.emp_code`, ...p);
+  const dates = T.range(from, to).filter((d) => d <= T.today());
+  const mx = att.matrix(emps.map((e) => e.id), dates);
+  const rows: kit.Value[][] = [];
+  for (const date of dates) {
+    for (const e of emps) {
+      const c = mx.get(e.id)!.get(date)!;
+      if (status && c.code !== status) continue;
+      rows.push([T.fmtDate(date), e.emp_code, e.name, e.department || '', e.designation || '', att.CODES[c.code] || '', c.att ? T.fmtTime(c.att.check_in) : '', c.att ? T.fmtTime(c.att.check_out) : '', c.att ? T.fmtDur(c.att.total_minutes) : '',
+        c.punches.map((x) => `${x.in_time ? T.fmtTime(x.in_time) : '?'}-${x.out_time ? T.fmtTime(x.out_time) : 'in'}`).join(', '), c.att ? c.att.source : '', c.att?.remarks || '']);
+    }
+  }
+  const rep: kit.Report = {
+    title: from === to ? `Attendance ${T.fmtDate(from)}` : `Attendance ${T.fmtDate(from)} to ${T.fmtDate(to)}`,
+    subtitle: status ? att.CODES[status] : 'All statuses',
+    columns: [['Date', 10], ['Emp ID', 9], ['Name', 20], ['Department', 14], ['Designation', 14], ['Status', 13], ['First in', 9], ['Last out', 9], ['Total hours', 9], ['All in / out', 24], ['Source', 8], ['Remarks', 16]].map(([header, width]) => ({ header: String(header), width: Number(width) })),
+    rows,
+  };
+  const file = `attendance-${from}-to-${to}`, org = (res.locals.org as Settings).org_name;
+  audit(req, 'attendance_export', 'attendance', null, { from, to, format, rows: rows.length });
+  if (format === 'csv') return kit.sendCsv(res, rep, file);
+  if (format === 'pdf') return kit.sendPdf(res, rep, file, org);
+  return kit.sendExcel(res, rep, file, org);
+});
+
+// ------------------------------------------------------------ import from CSV / Excel (Administration only)
+const importPage = (res: Response, extra: { result?: attImport.Outcome | null; error?: string | null; overwrite?: boolean }, status = 200) =>
+  res.status(status).render('attendance/import', { title: 'Import attendance', columns: attImport.COLUMNS, statuses: STATUSES, maxRows: attImport.MAX_ROWS, result: null, error: null, overwrite: false, ...extra });
+
+router.get('/attendance/import', requireRole('admin'), (req, res) => importPage(res, {}));
+router.get('/attendance/import/template', requireRole('admin'), (req, res) =>
+  sheetFile.sendTemplate(res, one(req.query.format), 'attendance-import-template', attImport.COLUMNS));
+router.post('/attendance/import', requireRole('admin'), safeUpload(importUpload, 'file'), async (req, res) => {
+  const b = req.body as Form;
+  const overwrite = !!b.overwrite;
+  const fail = (error: string) => importPage(res, { error, overwrite }, 422);
+  if (req.uploadError) return fail(req.uploadError);
+  if (!req.file) return fail('Choose a CSV or Excel (.xlsx) file.');
+  const read = await sheetFile.readTable(req.file, attImport.COLUMNS, attImport.REQUIRED, attImport.MAX_ROWS);
+  if ('error' in read) return fail(read.error);
+  const result = attImport.run(req, read.records, { write: b.action === 'import', overwrite, filename: req.file.originalname });
+  importPage(res, { result, overwrite }, result.mode === 'import' && !result.done ? 422 : 200);
 });
 
 // ------------------------------------------------------------ my attendance
@@ -185,7 +264,7 @@ router.get('/attendance/my', (req, res) => {
   const dates = T.monthDates(ym);
   const mx = att.matrix([req.user!.employee_id], dates).get(req.user!.employee_id)!;
   const rows = [...mx.entries()].map(([d, v]) => ({ date: d, ...v })).reverse();
-  res.render('attendance/my', { title: 'My attendance', ym, rows, totals: att.totals(mx), CODES: att.CODES, prev: T.addMonths(ym, -1), next: T.addMonths(ym, 1) });
+  res.render('attendance/my', { title: 'My attendance', canExport: canExport(req, res), ym, rows, totals: att.totals(mx), CODES: att.CODES, prev: T.addMonths(ym, -1), next: T.addMonths(ym, 1) });
 });
 
 

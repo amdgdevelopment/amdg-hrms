@@ -3,10 +3,20 @@
   <div><label>Date</label><input type="date" name="date" value="<%= date %>" max="<%= T.today() %>" data-autosubmit></div>
   <div><label>Department</label><select name="dept" data-autosubmit><option value="">All</option><% departments.forEach((d) => { %><option value="<%= d.id %>" <%= String(dept) === String(d.id) ? 'selected' : '' %>><%= d.name %></option><% }) %></select></div>
   <div class="grow"><label>Search</label><input name="q" value="<%= q %>" placeholder="Name or ID"></div>
+  <div><label for="f-status">Status</label><select id="f-status" name="status" data-autosubmit><option value="">All</option><% Object.entries(CODES).forEach(([k, l]) => { if (k === '-') return; %><option value="<%= k %>" <%= status === k ? 'selected' : '' %>><%= l %></option><% }) %></select></div>
   <button class="btn" type="submit">Filter</button>
-  <a class="btn alt" href="/reports/daily?date=<%= date %>&dept=<%= dept || '' %>">Report</a>
-  <% if (user.role === 'admin') { %><a class="btn alt" href="/attendance/manual?date=<%= date %>">Manual entry</a><% } %>
+  <% if (modules.reports) { %><a class="btn alt" href="/reports/daily?date=<%= date %>&dept=<%= dept || '' %>">Report</a><% } %>
+  <% if (user.role === 'admin') { %><a class="btn alt" href="/attendance/manual?date=<%= date %>">Manual entry</a><% if (modules.reports) { %><a class="btn alt" href="/attendance/import">Import</a><% } %><% } %>
 </form>
+<% if (canExport) { %>
+<form class="card filters" method="get" action="/attendance/export" aria-label="Export attendance">
+  <input type="hidden" name="dept" value="<%= dept || '' %>"><input type="hidden" name="q" value="<%= q %>"><input type="hidden" name="status" value="<%= status %>">
+  <div><label for="x-from">Export from</label><input id="x-from" type="date" name="from" value="<%= date %>" max="<%= T.today() %>" required></div>
+  <div><label for="x-to">to</label><input id="x-to" type="date" name="to" value="<%= date %>" max="<%= T.today() %>" required></div>
+  <div class="row"><button class="btn alt" type="submit" name="format" value="xlsx">Excel</button><button class="btn alt" type="submit" name="format" value="csv">CSV</button><button class="btn alt" type="submit" name="format" value="pdf">PDF</button></div>
+  <small class="full-line">Up to 31 days, with the department, search and status chosen above.</small>
+</form>
+<% } %>
 <div class="grid g4" style="margin-bottom:1rem">
   <div class="stat ok"><b><%= c.present %></b><span>Present</span></div>
   <div class="stat err"><b><%= c.absent %></b><span>Absent</span></div>

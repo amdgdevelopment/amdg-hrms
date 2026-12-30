@@ -600,7 +600,7 @@ const realError = console.error;
   mails.length = 0;
   await reminders.tick(at('2030-03-04', '10:45')); await reminders.tick(at('2030-03-04', '10:45')); await reminders.tick(at('2030-03-04', '12:00'));
   await settle(); await settle();
-  ok(notes('zeta', 'amy@zeta.test', NOT_MARKED) === 1 && notes('zeta', 'dot@zeta.test', NO_OUT) === 1 && mails.filter((m) => m.to === 'amy@zeta.test').length === 1, 'each reminder is sent once however often the job runs, and by email');
+  ok(notes('zeta', 'amy@zeta.test', NOT_MARKED) === 1 && notes('zeta', 'dot@zeta.test', NO_OUT) === 1 && !mails.some((m) => m.to === 'amy@zeta.test'), 'each reminder is sent once however often the job runs, in the portal and not by email');
   ok(['ben', 'cal', 'dot', 'gone', 'new'].every((n) => notes('zeta', `${n}@zeta.test`, NOT_MARKED) === 0), 'not to people who marked, are on leave, inactive or have not joined yet');
   const digest = inCo('zeta', () => dbm.all<Cols>('SELECT body FROM notifications WHERE title=? AND user_id=?', DIGEST, uid('zeta', 'boss@zeta.test')));
   ok(digest.length === 1 && /Not marked: amy/.test(digest[0]!.body) && /Late: ben/.test(digest[0]!.body) && !/cal|dot|gone|new/.test(digest[0]!.body), 'administrators get one daily list of not-marked and late staff');
@@ -919,14 +919,216 @@ const realError = console.error;
   mails.length = 0;
   const [one, two] = await Promise.all([call(`Bearer ${cronSecret}`), call(`Bearer ${cronSecret}`)]);
   ok(one!.status === 200 && two!.status === 200 && one!.t === '{"ok":true}' && two!.t === '{"ok":true}', 'the right secret runs it and the reply names no company');
-  ok(told() === 1 && renewals() === 1, 'two calls at once send each reminder once');
-  ok(mails.filter((m) => m.to === 'boss@sched.test').length === 2 && tenant.platform(() => dbm.get<Cols>("SELECT COUNT(*) c FROM email_outbox WHERE status IN ('queued','sending')")!.c) === 0, 'and the mail has left before the reply');
-  ok((await call(`Bearer ${cronSecret}`)).status === 200 && told() === 1 && renewals() === 1, 'calling again repeats nothing');
+  ok(told() === 1 && renewals() === 0, 'two calls at once send each reminder once, and no renewal email');
+  ok(!mails.some((m) => m.to === 'boss@sched.test') && tenant.platform(() => dbm.get<Cols>("SELECT COUNT(*) c FROM email_outbox WHERE status IN ('queued','sending')")!.c) === 0, 'holiday notices are not emailed, and nothing is left waiting');
+  ok((await call(`Bearer ${cronSecret}`)).status === 200 && told() === 1 && renewals() === 0, 'calling again repeats nothing');
   ok([...refused, one!, two!].every((x) => !x.cookies.length) && sessions() === sessionsBefore, 'no session or cookie is made');
   const partly = await reminders.tick(new Date(), Date.now() - 1);
   ok(partly === false && (await reminders.tick(new Date())) === true, 'a pass that runs out of time says so, and the next one finishes');
   process.env.CRON_SECRET = '';
   mails.length = 0;
+
+  {
+  // ---------- email is only for new announcements and approved leave
+  await settle(); mails.length = 0;
+  newCo('mu', '2099-12-31');
+  inCo('mu', () => person('mia', 'staff', 'mia@mu.test'));
+  const muId = saas.companyBySlug('mu')!.id;
+  const boss3 = (await platformLogin('root@platform.test', 'Root@Reset123')).c;
+  await boss3.get('/platform/admins');
+  const muBoss = C(); await muBoss.login('mu', 'boss@mu.test', 'Pass@12345');
+  const mia = C(); await mia.login('mu', 'mia@mu.test', 'Pass@12345');
+  const inbox = (to: string) => mails.filter((m) => m.to === to).length;
+  await boss3.post(`/platform/companies/${muId}/status`, { status: 'suspended' });
+  await boss3.post(`/platform/companies/${muId}/status`, { status: 'active' });
+  const plan = tenant.platform(() => dbm.get<Cols>("SELECT id FROM plans WHERE name='Business'")!.id);
+  await boss3.post(`/platform/companies/${muId}/payment`, { plan_id: String(plan), months: '1', amount: '2999' });
+  await settle(); await settle();
+  ok(inbox('boss@mu.test') === 0, 'suspension, reactivation and payments send no email');
+  await mia.get('/leave/apply');
+  const leaveDay = T.addDays(T.today(), 7 + ((8 - T.dow(T.today())) % 7));
+  r = await mia.post('/leave/apply', { leave_type_id: '1', from_date: leaveDay, to_date: leaveDay, reason: 'Trip' });
+  const leaveId = r.loc!.split('/').pop()!;
+  await settle(); await settle();
+  ok(mails.length === 0, 'applying for leave sends no email');
+  await muBoss.get('/leave/approvals');
+  await muBoss.post(`/leave/${leaveId}/action`, { action: 'approve' });
+  await settle(); await settle();
+  ok(inbox('mia@mu.test') === 1 && mails.length === 1 && /Leave approved/.test(mails[0]!.subject), 'approved leave is emailed to the applicant only');
+
+  // ---------- asking for a plan, approved by hand
+  const payments = () => tenant.platform(() => dbm.get<Cols>('SELECT COUNT(*) c FROM payments WHERE company_id=?', muId)!.c);
+  const company = () => saas.companyById(muId)!;
+  const waiting = () => tenant.platform(() => dbm.get<Cols>("SELECT id FROM plan_requests WHERE company_id=? AND status='pending'", muId));
+  await boss3.post('/platform/contact', { sales_name: 'Priya', sales_email: 'sales@platform.test', sales_phone: '+91 90000 00000' });
+  r = await C().get('/'); ok(r.status === 200 && /sales@platform\.test/.test(r.t), 'visitors see the contact address set by the main administrator');
+  tenant.platform(() => dbm.run("UPDATE companies SET paid_until='2000-01-01', trial_ends='2000-01-01' WHERE id=?", muId));
+  r = await muBoss.get('/billing'); ok(r.status === 200, 'an expired company opens its subscription page');
+  r = await mia.post('/billing/request', { plan_id: String(plan), months: '1' }); ok(!waiting(), 'staff cannot ask for a plan');
+  const muCsrf = muBoss.csrf; muBoss.csrf = 'x';
+  ok((await muBoss.post('/billing/request', { plan_id: String(plan), months: '1' })).status === 403 && !waiting(), 'asking needs the CSRF token');
+  muBoss.csrf = muCsrf;
+  await muBoss.post('/billing/request', { plan_id: '99999', months: '1' });
+  await muBoss.post('/billing/request', { plan_id: String(plan), months: '99' });
+  ok(!waiting(), 'unknown plans and silly months are refused');
+  r = await muBoss.post('/billing/request', { plan_id: String(plan), months: '2', note: 'paid by UPI' });
+  ok(r.status === 302 && !!waiting(), 'an expired company can ask for a plan');
+  await muBoss.post('/billing/request', { plan_id: String(plan), months: '3' });
+  ok(tenant.platform(() => dbm.get<Cols>('SELECT COUNT(*) c FROM plan_requests WHERE company_id=?', muId)!.c) === 1, 'only one request waits at a time');
+  await muBoss.post('/billing/request/cancel');
+  ok(!waiting(), 'and it can be cancelled');
+  await muBoss.post('/billing/request', { plan_id: String(plan), months: '2' });
+  const reqId = waiting()!.id;
+  r = await muBoss.post(`/platform/requests/${reqId}/approve`, { months: '2', amount: '1' }); ok(r.loc === '/platform/login' && !!waiting(), 'a company cannot approve its own request');
+  r = await boss3.get('/platform/requests'); ok(r.status === 200 && /mu/.test(r.t), 'the main administrator sees the request');
+  tenant.platform(() => dbm.run("UPDATE companies SET status='suspended' WHERE id=?", muId));
+  const paidBefore = payments();
+  await Promise.all([1, 2].map(() => boss3.post(`/platform/requests/${reqId}/approve`, { months: '2', amount: '5998' })));
+  await boss3.post(`/platform/requests/${reqId}/approve`, { months: '2', amount: '5998' });
+  ok(payments() === paidBefore + 1 && !waiting(), 'approving again never records a second payment');
+  ok(company().paid_until! > T.today() && company().status === 'suspended' && company().plan_id === plan, 'the plan is extended and a suspended company stays suspended');
+  tenant.platform(() => dbm.run("UPDATE companies SET status='active' WHERE id=?", muId));
+  await settle(); await settle();
+  ok(mails.length === 1, 'requests and approvals send no email');
+  await muBoss.post('/billing/request', { plan_id: String(plan), months: '2' });
+  const changedId = waiting()!.id;
+  await boss3.get('/platform/requests');
+  await boss3.post(`/platform/requests/${changedId}/approve`, { months: '5', amount: '14995' });
+  ok(tenant.platform(() => dbm.get<{ months: number }>('SELECT months FROM plan_requests WHERE id=?', changedId)!.months) === 5, 'history shows the months that were granted');
+
+  // ---------- plan cards and module switches
+  const keys = ['attendance', 'leave', 'announcements', 'reports', 'idcards', 'sheets', 'email'];
+  const editPlan = async (modules: string[]) => {
+    const f = new URLSearchParams({ _csrf: boss3.csrf, name: 'Business', max_staff: '100', price_month: '2999', original_price: '3999', tagline: 'For growing teams', features: 'Priority support', sort_order: '0', active: 'on', has_modules: '1' });
+    for (const m of modules) f.append('modules', m);
+    return fetch(base + '/platform/plans/' + plan, { method: 'POST', redirect: 'manual', headers: { Cookie: boss3.cookies(), 'Content-Type': 'application/x-www-form-urlencoded' }, body: f.toString() });
+  };
+  const cheapest = saas.planCards(true).map((p) => p.price_month).sort((a, b) => a - b)[0];
+  await editPlan(['leave']);
+  const card = saas.planCards().find((p) => p.id === plan)!;
+  ok(card.save === 1000 && card.off === 25 && card.modules.join() === 'leave' && card.ticks.includes('Priority support'), 'a plan card carries its discount, modules and features');
+  await muBoss.get('/staff');
+  for (const p of ['/attendance', '/scan', '/announcements', '/reports', '/idcard', '/Attendance/', '/corrections']) ok((await muBoss.get(p)).status === 403, `module off: ${p} is refused`);
+  ok((await muBoss.get('/leave')).status === 200 && (await muBoss.get('/calendar')).status === 200 && (await muBoss.get('/staff')).status === 200, 'what the plan includes, and what is never switched off, stays open');
+  ok((await mia.get('/a/mu.sometoken')).status === 403, 'an old QR link is refused');
+  mails.length = 0;
+  const muLeave = async (days: number) => {
+    await mia.get('/leave/apply');
+    const d = T.addDays(leaveDay, days);
+    const id = (await mia.post('/leave/apply', { leave_type_id: '1', from_date: d, to_date: d, reason: 'Trip' })).loc!.split('/').pop()!;
+    await muBoss.get('/leave/approvals');
+    await muBoss.post(`/leave/${id}/action`, { action: 'approve' });
+    await settle(); await settle();
+  };
+  await muLeave(7);
+  ok(mails.length === 0, 'without the email module nothing is emailed');
+  tenant.platform(() => dbm.run("UPDATE companies SET paid_until=NULL, trial_ends='2099-12-31' WHERE id=?", muId));
+  ok((await muBoss.get('/attendance')).status === 200, 'a free trial has every module');
+  tenant.platform(() => dbm.run("UPDATE companies SET paid_until='2099-12-31', trial_ends=NULL WHERE id=?", muId));
+  await editPlan(keys);
+  ok((await muBoss.get('/attendance')).status === 200 && (await muBoss.get('/idcard')).status === 200, 'switching modules back on restores access');
+  await editPlan(keys.filter((k) => k !== 'leave'));
+  const leaveTypes = () => inCo('mu', () => JSON.stringify(dbm.all('SELECT * FROM leave_types ORDER BY id')));
+  const typesBefore = leaveTypes();
+  await muBoss.get('/settings');
+  const added = await muBoss.post('/settings/leave-types', { name: 'Sneaky', code: 'SN', annual_entitlement: '5' });
+  const edited = await muBoss.post('/Settings/Leave-Types/1', { annual_entitlement: '99', active: 'on', apply_now: 'on' });
+  ok(added.status === 403 && edited.status === 403 && leaveTypes() === typesBefore, 'with leave off, leave types cannot be added or changed');
+  ok((await muBoss.get('/settings')).status === 200, 'and the settings page stays open');
+  await editPlan(keys);
+  ok(saas.planCards(true).map((p) => p.price_month).sort((a, b) => a - b)[0] === cheapest, 'editing cards leaves prices alone');
+
+  // ---------- exports
+  const muEmp = inCo('mu', () => dbm.get<Cols>("SELECT id FROM employees WHERE email='mia@mu.test'")!.id);
+  inCo('mu', () => {
+    dbm.run('UPDATE employees SET track_attendance=1, name=? WHERE id=?', '=HYPERLINK("x")', muEmp);
+    dbm.run("INSERT INTO attendance(employee_id,date,check_in,check_out,total_minutes,remarks) VALUES(?,?,?,?,?,?)", muEmp, '2026-03-02', '10:00:00', '18:00:00', 480, '-5');
+  });
+  r = await muBoss.get('/attendance/export?from=2026-03-02&to=2026-03-03&format=csv');
+  ok(r.status === 200 && r.t.charCodeAt(0) === 0xfeff && r.t.includes('"\'=HYPERLINK(""x"")"') && r.t.includes(',-5'), 'CSV export neutralises formulas and keeps numbers');
+  ok((await muBoss.get('/attendance/export?from=2026-03-01&to=2026-05-01&format=csv')).status === 422, 'at most 31 days at a time');
+  for (const f of ['xlsx', 'pdf']) { r = await muBoss.get(`/attendance/export?from=2026-03-02&to=2026-03-02&format=${f}`); ok(r.status === 200 && r.buf.length > 500, `attendance ${f} export`); }
+  r = await muBoss.get('/attendance/export?from=2026-03-02&to=2026-03-02&format=pdf');
+  ok((r.buf.toString('latin1').match(/\/Type \/Page\b/g) || []).length === 1, 'a one-page PDF has no blank second page');
+  r = await muBoss.get('/attendance/export?from=2026-03-02&to=2026-03-03&format=xlsx');
+  const ranged = new (await import('exceljs')).default.Workbook();
+  await ranged.xlsx.load(r.buf as unknown as Parameters<typeof ranged.xlsx.load>[0]);
+  ok(ranged.worksheets[0]!.name === 'Attendance', `a range export has a clean sheet tab name (${ranged.worksheets[0]!.name})`);
+  r = await mia.get('/attendance/export?from=2026-03-02&to=2026-03-02&format=csv');
+  ok(r.status === 200 && !/Boss/.test(r.t) && /HYPERLINK/.test(r.t), 'staff export only their own rows');
+  r = await muBoss.get('/reports/daily?date=2026-03-02&format=csv'); ok(r.status === 200 && /text\/csv/.test(r.type), 'reports export CSV too');
+
+  // ---------- attendance import
+  const upload = async (c: Client, p: string, csv: string, more: Record<string, string>, name = 'a.csv') => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(more)) fd.append(k, v);
+    fd.append('file', new Blob([csv]), name);
+    return c.req('POST', `${p}?_csrf=${c.csrf}`, fd);
+  };
+  const code = inCo('mu', () => dbm.get<Cols>('SELECT emp_code FROM employees WHERE id=?', muEmp)!.emp_code);
+  const HEAD = 'Emp ID,Date (YYYY-MM-DD),Check in (HH:MM),Check out (HH:MM),Status,Remarks\n';
+  const rowsIn = () => inCo('mu', () => dbm.get<Cols>('SELECT COUNT(*) c FROM attendance')!.c);
+  const day = (d: string) => inCo('mu', () => dbm.get<{ check_in: string; check_out: string; source: string; total_minutes: number }>('SELECT * FROM attendance WHERE employee_id=? AND date=?', muEmp, d));
+  await muBoss.get('/attendance/import');
+  const good1 = `${HEAD}${code},2026-03-02,09:00,17:00,,\n${code},2026-03-04,9:30,18:00,work from home,"from home, all day"\n`;
+  let before = rowsIn();
+  r = await upload(muBoss, '/attendance/import', good1, { action: 'check' });
+  ok(r.status === 200 && /1 new, 0 replaced, 1 skipped/.test(r.t) && rowsIn() === before, 'checking a file writes nothing');
+  r = await upload(muBoss, '/attendance/import', `${HEAD}${code},2026-03-05,09:00,17:00,,\nNOPE-1,2026-03-05,09:00,,,\n${code},2999-01-01,09:00,,,\n${code},2026-03-06,25:00,,Sick,\n${code},2026-03-05,10:00,,,\n`, { action: 'import' });
+  ok(r.status === 422 && /Row 3: Unknown/.test(r.t) && /future/.test(r.t) && /Status must be/.test(r.t) && /Same person and date as row 2/.test(r.t) && rowsIn() === before, 'one bad row imports nothing');
+  r = await upload(muBoss, '/attendance/import', good1, { action: 'import' });
+  ok(r.status === 200 && rowsIn() === before + 1 && day('2026-03-04')!.source === 'import' && day('2026-03-04')!.total_minutes === 510 && day('2026-03-02')!.check_in === '10:00:00', 'import adds new days and leaves existing ones');
+  r = await upload(muBoss, '/attendance/import', good1, { action: 'import', overwrite: '1' });
+  ok(day('2026-03-02')!.check_in === '09:00:00' && rowsIn() === before + 1 && inCo('mu', () => dbm.get<Cols>('SELECT COUNT(*) c FROM attendance_punches WHERE employee_id=?', muEmp)!.c) === 2, 'overwrite replaces the day, with one interval');
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('a');
+  ws.addRow(HEAD.trim().split(',')); ws.addRow([code, new Date(Date.UTC(2026, 2, 9)), new Date(Date.UTC(1899, 11, 30, 9, 15)), 0.75]);
+  const fd = new FormData(); fd.append('action', 'import'); fd.append('file', new Blob([Buffer.from(await wb.xlsx.writeBuffer())]), 'a.xlsx');
+  await muBoss.req('POST', `/attendance/import?_csrf=${muBoss.csrf}`, fd);
+  ok(day('2026-03-09')?.check_in === '09:15:00' && day('2026-03-09')?.check_out === '18:00:00', 'Excel date and time cells are read');
+  before = rowsIn();
+  ok((await upload(mia, '/attendance/import', good1, { action: 'import' })).status === 403, 'staff cannot import');
+  await lamBoss.get('/attendance/import');
+  r = await upload(lamBoss, '/attendance/import', `${HEAD}ZZZ-0001,2026-03-11,09:00,,,\n`, { action: 'import' });
+  ok(r.status === 422 && rowsIn() === before, "an import only reaches its own company's people");
+  ok((await muBoss.get('/attendance/import/template?format=xlsx')).status === 200 && /Emp ID/.test((await muBoss.get('/attendance/import/template?format=csv')).t), 'templates download');
+  ok(!!inCo('mu', () => dbm.get("SELECT 1 FROM audit_logs WHERE action='attendance_import'")), 'the import is audited');
+
+  // ---------- dashboard, finance, users
+  for (const p of ['/platform/dashboard', '/platform/finance', '/platform/finance/import', '/platform/users', '/platform/requests']) {
+    ok((await muBoss.get(p)).loc === '/platform/login' && (await C().get(p)).loc === '/platform/login' && (await boss3.get(p)).status === 200, `${p} is for the main administrator only`);
+  }
+  ok((await muBoss.get('/platform/finance/export?format=csv')).loc === '/platform/login', 'so is the finance export');
+  const sum = () => tenant.platform(() => dbm.get<{ s: number }>('SELECT SUM(amount) s FROM payments')!.s);
+  r = await boss3.get('/platform/finance'); ok(r.t.includes(`<b>₹${sum().toLocaleString('en-IN')}</b>`), 'the finance total is the sum of payments');
+  for (const s of ['ledger', 'period', 'company', 'plan']) for (const f of ['csv', 'xlsx', 'pdf']) { r = await boss3.get(`/platform/finance/export?statement=${s}&format=${f}&group=quarter`); ok(r.status === 200 && r.buf.length > 40, `finance ${s} ${f}`); }
+  r = await boss3.get(`/platform/finance/export?format=csv&company=${muId}&sort=amount;DROP&dir=x`); ok(r.status === 200 && /mu/.test(r.t) && !/Acme/.test(r.t), 'filters apply to the export, and sorting is from a fixed list');
+  r = await boss3.get('/platform/users?q=mia%40mu'); ok(/mia@mu\.test/.test(r.t) && !/sara@acme/.test(r.t), 'users can be searched across companies');
+
+  // ---------- finance import and undo
+  const MONEY = 'Company code,Plan,Date (YYYY-MM-DD),Months,Amount (INR),Note\n';
+  const state = () => JSON.stringify(company());
+  const companyBefore = state();
+  const payBefore = payments(), totalBefore = sum();
+  await boss3.get('/platform/finance/import');
+  r = await upload(boss3, '/platform/finance/import', `${MONEY}mu,Business,2025-01-10,1,2999,old\nnobody,Business,2025-01-10,1,1,\nmu,Nothing,2025-01-10,1,1,\n`, { action: 'import' });
+  ok(r.status === 422 && /Unknown company/.test(r.t) && /Unknown plan/.test(r.t) && payments() === payBefore, 'one bad payment row imports nothing');
+  for (const [months, amount] of [['0x10', '1'], ['1e1', '1'], ['1.0', '1'], ['1', '0x10'], ['1', '1e3'], ['1', '+5']]) {
+    r = await upload(boss3, '/platform/finance/import', `${MONEY}mu,Business,2025-01-10,${months},${amount},\n`, { action: 'import' });
+    ok(r.status === 422 && payments() === payBefore, `payment import refuses months ${months}, amount ${amount}`);
+  }
+  const pays = `${MONEY}mu,Business,2025-01-10,1,"2,999",old\nmu,business,2025-01-10,1,2999,again\n`;
+  r = await upload(boss3, '/platform/finance/import', pays, { action: 'check' }); ok(/duplicate/.test(r.t) && payments() === payBefore, 'the check flags duplicates and writes nothing');
+  await upload(boss3, '/platform/finance/import', pays, { action: 'import' });
+  ok(payments() === payBefore + 2 && state() === companyBefore, 'imported history changes no company');
+  const batch = tenant.platform(() => dbm.get<Cols>('SELECT MAX(id) id FROM payment_import_batches')!.id);
+  await boss3.post(`/platform/finance/import/${batch}/undo`);
+  await boss3.post(`/platform/finance/import/${batch}/undo`);
+  ok(payments() === payBefore && sum() === totalBefore, 'undo removes exactly that batch');
+  ok(!!tenant.platform(() => dbm.get("SELECT 1 FROM audit_logs WHERE action='finance_import_undo'")), 'and is audited');
+  process.env.PLATFORM_2FA = '';
+  mails.length = 0;
+  }
 
   // ---------- every email has a themed HTML form beside its plain text
   type Html = Mail & { html: string; attachments: { cid: string }[] };

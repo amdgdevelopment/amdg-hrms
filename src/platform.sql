@@ -122,3 +122,47 @@ CREATE TABLE IF NOT EXISTS platform_login_codes (
   verified   INTEGER NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL
 );
+
+-- What a plan shows on its card and which modules it leaves out. No row means all modules on and no discount.
+CREATE TABLE IF NOT EXISTS plan_details (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  plan_id          INTEGER NOT NULL UNIQUE REFERENCES plans(id),
+  tagline          TEXT,
+  original_price   REAL,
+  features         TEXT,
+  disabled_modules TEXT,
+  sort_order       INTEGER NOT NULL DEFAULT 0
+);
+
+-- A company administrator's request for a plan, approved or rejected by hand by a main administrator.
+CREATE TABLE IF NOT EXISTS plan_requests (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id   INTEGER NOT NULL REFERENCES companies(id),
+  plan_id      INTEGER NOT NULL REFERENCES plans(id),
+  months       INTEGER NOT NULL,
+  note         TEXT,
+  status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','cancelled')),
+  requested_by TEXT,
+  created_at   TEXT,
+  decided_by   TEXT,
+  decided_at   TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_plan_request_pending ON plan_requests(company_id) WHERE status='pending';
+
+-- Past payments imported from a file. A whole batch can be undone; only payments listed here can ever be deleted.
+CREATE TABLE IF NOT EXISTS payment_import_batches (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  filename   TEXT,
+  rows_count INTEGER NOT NULL,
+  total      REAL NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT,
+  undone_by  TEXT,
+  undone_at  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS payment_import_items (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id   INTEGER NOT NULL REFERENCES payment_import_batches(id),
+  payment_id INTEGER NOT NULL UNIQUE
+);

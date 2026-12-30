@@ -4,7 +4,6 @@ import app from './src/app';
 import * as sheets from './src/sheets';
 import * as qr from './src/qr';
 import * as mailer from './src/mailer';
-import * as saas from './src/saas';
 import * as reminders from './src/reminders';
 import * as tls from './src/tls';
 import { PLATFORM_NAME } from './src/db';
@@ -22,7 +21,6 @@ app.listen(PORT, '0.0.0.0', () => {
   else if (!mailer.linksEnabled()) console.log('  APP_URL is empty: password reset and email verification links are off.');
   sheets.start();
   mailer.start();
-  saas.start();
   reminders.start();
 });
 

@@ -2,7 +2,7 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { drv, get, all, run, tx, createEmployeeWithUser } from '../db';
+import { drv, get, all, run, tx, setSetting, createEmployeeWithUser } from '../db';
 import * as A from '../auth';
 import { audit } from '../audit';
 import { flash, intParam } from '../util';
@@ -15,10 +15,12 @@ import * as platformAdmins from '../platformAdmins';
 import * as loginCode from '../loginCode';
 import * as tokens from '../tokens';
 import T from '../time';
+import { MODULES } from '../modules';
+import platformReports from './platformReports';
 import type { Request, Response } from 'express';
 
 type Account = { id: number; status: string; name: string; email: string };
-import type { AuditLog, Company, Id, PlatformAdmin, Plan, User } from '../types/rows';
+import type { AuditLog, Company, Count, Id, PlanRequest, PlatformAdmin, Plan, User } from '../types/rows';
 import type { Form } from '../types/express';
 
 const router = express.Router();
@@ -106,8 +108,10 @@ router.post('/login/code/resend', async (req, res) => {
 router.use((req, res, next) => {
   if (!req.platformAdmin) return res.redirect('/platform/login');
   if (req.platformAdmin.must_change && req.path !== '/password' && req.path !== '/logout') return res.redirect('/platform/password');
+  res.locals.pendingRequests = get<Count>("SELECT COUNT(*) c FROM plan_requests WHERE status='pending'")!.c;
   next();
 });
+router.use(platformReports); // dashboard, finance, users: behind the same sign-in
 
 router.post('/logout', (req, res) => req.session.destroy(() => res.redirect('/platform/login')));
 
@@ -275,7 +279,6 @@ router.post('/companies/:id/status', (req, res) => {
   const status = (req.body as Form).status === 'suspended' ? 'suspended' : 'active';
   run('UPDATE companies SET status=? WHERE id=?', status, req.target!.id);
   audit(req, 'company_status', 'company', req.target!.id, { status });
-  mailer.send({ to: req.target!.contact_email, subject: `${req.target!.name}: account ${status === 'suspended' ? 'suspended' : 'reactivated'}`, text: `Hello ${req.target!.contact_name || ''},\n\nThe HR portal account for ${req.target!.name} has been ${status === 'suspended' ? 'suspended. Please contact us' : 'reactivated'}.\n` });
   flash(req, 'ok', `Company ${status === 'suspended' ? 'suspended. Its staff can no longer use the portal' : 'reactivated'}.`);
   res.redirect(back(req));
 });
@@ -308,7 +311,6 @@ router.post('/companies/:id/payment', (req, res) => {
   if (!plan || !Number.isInteger(months) || months < 1 || months > 36 || !Number.isFinite(amount) || amount < 0) { flash(req, 'err', 'Enter a plan, 1–36 months and the amount received.'); return res.redirect(back(req)); }
   const until = saas.recordPayment(req.target!, { planId: plan.id, months, amount, note: String(b.note || '').trim(), by: req.platformAdmin!.email });
   audit(req, 'payment_record', 'company', req.target!.id, { plan: plan.name, months, amount, until });
-  mailer.send({ to: req.target!.contact_email, subject: `${req.target!.name}: payment received`, text: `Hello ${req.target!.contact_name || ''},\n\nWe received ${amount} for the ${plan.name} plan (${months} month(s)). Your subscription is paid until ${T.fmtDate(until)}.\n` });
   flash(req, 'ok', `Payment recorded. Paid until ${T.fmtDate(until)}.`);
   res.redirect(back(req));
 });
@@ -389,24 +391,118 @@ router.post('/companies/:id/support', (req, res) => {
 });
 
 // ---- plans
-router.get('/plans', (req, res) => res.render('platform/plans', { title: 'Plans', plans: saas.plans() }));
+router.get('/plans', (req, res) => {
+  const used = new Map(all<{ plan_id: number; c: number }>('SELECT plan_id, COUNT(*) c FROM companies GROUP BY plan_id').map((r) => [r.plan_id, r.c]));
+  res.render('platform/plans', { title: 'Plans', modules: MODULES, plans: saas.planCards().map((p) => ({ ...p, companies: used.get(p.id) || 0 })) });
+});
 function planFields(b: Form): [string, number, number] | null {
   const name = String(b.name || '').trim(), max = Number(b.max_staff), price = Number(b.price_month);
-  return name && Number.isInteger(max) && max > 0 && Number.isFinite(price) && price >= 0 ? [name, max, price] : null;
+  return name && name.length <= 60 && Number.isInteger(max) && max > 0 && max <= 1000000 && Number.isFinite(price) && price >= 0 && price <= 1e9 ? [name, max, price] : null;
+}
+// The card fields. A field that was not sent keeps its stored value. Returns a message when something is wrong.
+type PlanForm = Form & { modules?: string | string[] };
+function cardFields(b: PlanForm, planId: number): { error: string } | { values: [string | null, number | null, string | null, string | null, number] } {
+  const now = planId ? saas.detailsOf(planId) : undefined;
+  const tagline = b.tagline === undefined ? now?.tagline || null : String(b.tagline).trim() || null;
+  if (tagline && tagline.length > 120) return { error: 'The tagline can be at most 120 characters.' };
+  let original = now?.original_price ?? null;
+  if (b.original_price !== undefined) {
+    original = String(b.original_price).trim() ? Number(b.original_price) : null;
+    if (original !== null && !(Number.isFinite(original) && original >= 0 && original <= 1e9)) return { error: 'Enter a valid original price, or leave it empty.' };
+  }
+  let features = now?.features || null;
+  if (b.features !== undefined) {
+    const lines = String(b.features).split('\n').map((s) => s.trim()).filter(Boolean);
+    if (lines.length > 20 || lines.some((l) => l.length > 100)) return { error: 'Use at most 20 feature lines of 100 characters each.' };
+    features = lines.join('\n') || null;
+  }
+  const order = b.sort_order === undefined ? now?.sort_order || 0 : Number(b.sort_order || 0);
+  if (!Number.isInteger(order) || order < 0 || order > 999) return { error: 'The position must be a whole number from 0 to 999.' };
+  // "has_modules" says the tick boxes were on the form, so none ticked means none included.
+  let disabled = now?.disabled_modules || null;
+  if (b.has_modules !== undefined) {
+    const ticked = ([] as string[]).concat(b.modules || []);
+    if (ticked.some((k) => !MODULES.some((m) => m.key === k))) return { error: 'Unknown module.' };
+    disabled = MODULES.filter((m) => !ticked.includes(m.key)).map((m) => m.key).join(',') || null;
+  }
+  return { values: [tagline, original, features, disabled, order] };
 }
 router.post(['/plans', '/plans/:planId'], (req, res) => {
-  const b = req.body as Form;
+  const b = req.body as PlanForm;
   const f = planFields(b);
-  const planId = Number(req.params.planId) || 0;
-  if (!f) flash(req, 'err', 'Enter a name, a staff limit and a monthly price.');
-  else if (get('SELECT 1 FROM plans WHERE lower(name)=lower(?) AND id<>?', f[0], planId)) flash(req, 'err', 'A plan with that name exists.');
-  else {
+  const planId = intParam(req.params.planId);
+  const done = (type: 'ok' | 'err', msg: string) => { flash(req, type, msg); res.redirect('/platform/plans'); };
+  if (!f || (req.params.planId && !saas.planById(planId))) return done('err', 'Enter a name, a staff limit and a monthly price.');
+  if (get('SELECT 1 FROM plans WHERE lower(name)=lower(?) AND id<>?', f[0], planId)) return done('err', 'A plan with that name exists.');
+  const card = cardFields(b, planId);
+  if ('error' in card) return done('err', card.error);
+  const id = tx(() => {
+    let saved = planId;
     if (planId) run('UPDATE plans SET name=?,max_staff=?,price_month=?,active=? WHERE id=?', ...f, b.active ? 1 : 0, planId);
-    else run('INSERT INTO plans(name,max_staff,price_month) VALUES(?,?,?)', ...f);
-    audit(req, 'plan_save', 'plan', planId, { name: f[0] });
-    flash(req, 'ok', 'Plan saved.');
-  }
-  res.redirect('/platform/plans');
+    else saved = Number(run('INSERT INTO plans(name,max_staff,price_month) VALUES(?,?,?)', ...f).lastInsertRowid);
+    run(`INSERT INTO plan_details(plan_id,tagline,original_price,features,disabled_modules,sort_order) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(plan_id) DO UPDATE SET tagline=excluded.tagline,original_price=excluded.original_price,features=excluded.features,disabled_modules=excluded.disabled_modules,sort_order=excluded.sort_order`, saved, ...card.values);
+    return saved;
+  });
+  audit(req, 'plan_save', 'plan', id, { name: f[0], max_staff: f[1], price_month: f[2], disabled_modules: card.values[3] });
+  done('ok', 'Plan saved.');
+});
+
+// ---- plan requests: approved by hand once the money has arrived
+type RequestRow = PlanRequest & { company: string; slug: string; plan: string; price_month: number; max_staff: number };
+router.get('/requests', (req, res) => {
+  const rows = all<RequestRow>(
+    `SELECT r.*, c.name company, c.slug, p.name plan, p.price_month, p.max_staff FROM plan_requests r
+       JOIN companies c ON c.id=r.company_id JOIN plans p ON p.id=r.plan_id
+      ORDER BY CASE WHEN r.status='pending' THEN 0 ELSE 1 END, r.id DESC LIMIT 200`)
+    .map((r) => {
+      const c = r.status === 'pending' ? saas.companyById(r.company_id)! : null;
+      return { ...r, state: c ? saas.state(c) : null, used: c ? saas.activeStaff(c) : null, suggested_amount: Math.round(r.price_month * r.months * 100) / 100 };
+    });
+  res.render('platform/requests', { title: 'Plan requests', rows, sales: saas.contacts() });
+});
+
+router.post('/requests/:rid/approve', (req, res) => {
+  const b = req.body as Form;
+  const done = (type: 'ok' | 'err', msg: string) => { flash(req, type, msg); res.redirect('/platform/requests'); };
+  const id = intParam(req.params.rid);
+  const months = Number(b.months), amount = Number(b.amount);
+  if (!String(b.amount ?? '').trim() || !Number.isInteger(months) || months < 1 || months > 36 || !Number.isFinite(amount) || amount < 0 || amount > 1e9) return done('err', 'Enter 1–36 months and the amount received.');
+  const note = String(b.note || '').trim().slice(0, 500);
+  // Claiming the request and recording the payment happen together, so it can never be paid twice.
+  const out = tx(() => {
+    drv.lockTx();
+    const claimed = Number(run("UPDATE plan_requests SET status='approved',months=?,decided_by=?,decided_at=? WHERE id=? AND status='pending'", months, req.platformAdmin!.email, T.stamp(), id).changes);
+    if (!claimed) return null;
+    const r = get<PlanRequest>('SELECT * FROM plan_requests WHERE id=?', id)!;
+    const company = saas.companyById(r.company_id)!, plan = saas.planById(r.plan_id)!;
+    const until = saas.recordPayment(company, { planId: plan.id, months, amount, note: note || `Plan request #${id}`, by: req.platformAdmin!.email });
+    return { company, plan, until };
+  });
+  if (!out) return done('err', 'That request was already handled.');
+  audit(req, 'plan_request_approve', 'company', out.company.id, { request: id, plan: out.plan.name, months, amount, until: out.until });
+  done('ok', `${out.company.name}: ${out.plan.name} approved, paid until ${T.fmtDate(out.until)}.${out.company.status === 'suspended' ? ' The company is still suspended.' : ''}`);
+});
+
+router.post('/requests/:rid/reject', (req, res) => {
+  const id = intParam(req.params.rid);
+  const changed = Number(run("UPDATE plan_requests SET status='rejected',decided_by=?,decided_at=? WHERE id=? AND status='pending'", req.platformAdmin!.email, T.stamp(), id).changes);
+  if (changed) audit(req, 'plan_request_reject', 'company', get<PlanRequest>('SELECT * FROM plan_requests WHERE id=?', id)!.company_id, { request: id });
+  flash(req, changed ? 'ok' : 'err', changed ? 'Request rejected.' : 'That request was already handled.');
+  res.redirect('/platform/requests');
+});
+
+// Who companies are told to contact about plans and payment.
+router.post('/contact', (req, res) => {
+  const b = req.body as Form;
+  const name = String(b.sales_name || '').trim(), email = String(b.sales_email || '').trim(), phone = String(b.sales_phone || '').trim();
+  const done = (type: 'ok' | 'err', msg: string) => { flash(req, type, msg); res.redirect('/platform/requests'); };
+  if (name.length > 100) return done('err', 'The name can be at most 100 characters.');
+  if (email && (email.length > 200 || !EMAIL_RE.test(email))) return done('err', 'Enter a valid email address, or leave it empty.');
+  if (phone && !/^[0-9+()\- ]{5,30}$/.test(phone)) return done('err', 'Enter a valid phone number, or leave it empty.');
+  for (const [k, v] of [['sales_name', name], ['sales_email', email], ['sales_phone', phone]] as const) setSetting(k, v);
+  audit(req, 'sales_contact_update', 'settings', null, { name, email, phone });
+  done('ok', 'Contact details saved.');
 });
 
 // ---- email and activity

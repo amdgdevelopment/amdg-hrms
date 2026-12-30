@@ -1,0 +1,41 @@
+<%- include('_head') %>
+<% const inr = (n) => '₹' + Number(n).toLocaleString('en-IN'); %>
+<p><a class="btn alt sm" href="/platform/finance">‹ Finance</a></p>
+<h1 class="page-title">Import past payments</h1>
+<div class="card">
+  <h2>1. Get the template</h2>
+  <p class="mute">Columns: <%= columns.join(', ') %>. CSV or Excel, up to <%= maxRows %> rows and 1 MB. This is a record of history only: no company's plan or dates change.</p>
+  <div class="row"><a class="btn alt" href="/platform/finance/import/template?format=xlsx">Excel template</a><a class="btn alt" href="/platform/finance/import/template?format=csv">CSV template</a></div>
+</div>
+<form class="card" method="post" action="/platform/finance/import" enctype="multipart/form-data">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <h2>2. Check, then import</h2>
+  <div class="field"><label for="file">File (.csv or .xlsx)</label><input id="file" type="file" name="file" accept=".csv,.xlsx" required></div>
+  <div class="row"><button class="btn alt" type="submit" name="action" value="check">Check file</button><button class="btn" type="submit" name="action" value="import">Import</button></div>
+  <p class="mute mb0">Checking writes nothing. One bad row means nothing is imported. Choose the file again before importing.</p>
+</form>
+<% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
+<% if (result) { %>
+<div class="card" id="result" role="status">
+  <h2><%= result.done ? 'Import complete' : result.errors.length ? (result.mode === 'import' ? 'Nothing was imported' : 'The file has problems') : 'The file is ready to import' %></h2>
+  <p><%= result.total %> row(s), <%= inr(result.amount) %><%= result.errors.length ? ' in the rows that are correct' : '' %>.</p>
+  <% [['Problems', result.errors], ['Warnings', result.warnings]].forEach(([heading, list]) => { if (!list.length) return; %>
+  <h3><%= heading %></h3>
+  <div class="tbl-wrap"><table><tr><th>Row</th><th>Details</th></tr><% list.slice(0, 200).forEach((e) => { %><tr><td><%= e.line %></td><td><%= e.message %></td></tr><% }) %></table></div>
+  <% if (list.length > 200) { %><p class="mute">Showing 200 of <%= list.length %>.</p><% } %>
+  <% }) %>
+  <% if (result.rows.length) { %>
+  <h3 class="mt">Rows read<%= result.total > result.rows.length ? ' (first ' + result.rows.length + ')' : '' %></h3>
+  <div class="tbl-wrap"><table><tr><th>Row</th><th>Company</th><th>Plan</th><th>Date</th><th class="num">Months</th><th class="num">Amount</th><th>Note</th></tr>
+    <% result.rows.forEach((r) => { %><tr><td><%= r.line %></td><td><%= r.company %></td><td><%= r.plan %></td><td><%= T.fmtDate(r.date) %></td><td class="num"><%= r.months %></td><td class="num"><%= inr(r.amount) %></td><td><%= r.note %></td></tr><% }) %></table></div>
+  <% } %>
+</div>
+<% } %>
+<div class="card">
+  <h2>Earlier imports</h2>
+  <% if (!batches.length) { %><p class="mute">None yet.</p><% } else { %><div class="tbl-wrap"><table><tr><th>When</th><th>File</th><th class="num">Payments</th><th class="num">Total</th><th>By</th><th></th></tr>
+    <% batches.forEach((b) => { %><tr><td><%= T.fmtStamp(b.created_at) %></td><td><%= b.filename %></td><td class="num"><%= b.rows_count %></td><td class="num"><%= inr(b.total) %></td><td><%= b.created_by %></td>
+      <td><% if (b.undone_at) { %><small>Undone <%= T.fmtStamp(b.undone_at) %></small><% } else { %><form method="post" action="/platform/finance/import/<%= b.id %>/undo" data-confirm="Remove the <%= b.rows_count %> payment(s) added by this import?"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn danger sm" type="submit">Undo</button></form><% } %></td></tr><% }) %>
+  </table></div><% } %>
+</div>
+<%- include('_foot') %>

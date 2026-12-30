@@ -26,7 +26,7 @@ router.post('/announcements', requireRole('admin'), (req, res) => {
   if (!title || !body) { flash(req, 'err', 'Title and message are required.'); return res.redirect('/announcements'); }
   const dep = Number(b.department_id) || null;
   const r = run('INSERT INTO announcements(title,body,department_id,created_by,created_at) VALUES(?,?,?,?,?)', title, body, dep, req.user!.id, T.stamp());
-  notifyAll(`Announcement: ${title}`, body.slice(0, 140), '/announcements', dep);
+  notifyAll(`Announcement: ${title}`, body.slice(0, 140), '/announcements', dep, true);
   audit(req, 'announcement_create', 'announcement', Number(r.lastInsertRowid), { title });
   flash(req, 'ok', 'Announcement posted and staff notified.');
   res.redirect('/announcements');
