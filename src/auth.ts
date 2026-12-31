@@ -130,7 +130,11 @@ function newPasswordError(np: unknown, confirm: unknown) {
 
 // Simple in-memory login throttle (per IP+identifier)
 const attempts = new Map<string, { count: number; first: number }>();
-function throttleKey(req: Request, id: unknown) { return `${tenant.key()}|${req.ip}|${String(id || '').toLowerCase()}`; }
+// Not a database call: attempts outside any company (unknown code, main administrator) share the "platform" label.
+function throttleKey(req: Request, id: unknown) {
+  const company = tenant.current();
+  return `${company ? `t_${company.id}` : 'platform'}|${req.ip}|${String(id || '').toLowerCase()}`;
+}
 function tooManyAttempts(req: Request, id: unknown) {
   const a = attempts.get(throttleKey(req, id));
   return !!(a && a.count >= 8 && Date.now() - a.first < 15 * 60000);

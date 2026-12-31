@@ -1,6 +1,6 @@
 // Permanently removes one person and everything linked to them. Used by "Delete this staff record" and "Clear test data".
+// The caller signs the person out (the returned userId) after the outermost commit: sessions are in the platform database.
 import { get, all, run, tx } from './db';
-import { dropSessions } from './auth';
 import type { Count } from './types/rows';
 
 function deleteEmployee(id: number) {
@@ -28,13 +28,12 @@ function deleteEmployee(id: number) {
     for (const f of files) run('DELETE FROM stored_files WHERE name=?', f);
     if (emp.user_id) {
       run('DELETE FROM notifications WHERE user_id=?', emp.user_id);
-      dropSessions(emp.user_id);
     }
     run('UPDATE employees SET reporting_officer_id=NULL WHERE reporting_officer_id=?', id);
     run('DELETE FROM users WHERE employee_id=?', id);
     run('DELETE FROM employees WHERE id=?', id);
   });
-  return counts;
+  return { counts, userId: emp.user_id };
 }
 
 export { deleteEmployee };

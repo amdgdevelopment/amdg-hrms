@@ -37,30 +37,31 @@ function createDriver(): Driver {
     const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
     const dataDir = process.env.DATA_DIR || path.join(ROOT, 'data');
     fs.mkdirSync(path.join(dataDir, 'tenants'), { recursive: true });
-    const open = new Map<string, { db: SqliteDatabase; depth: number }>();
+    const open = new Map<string, SqliteDatabase>();
+    let inTx: string | null = null; // whose transaction is running
+    // The company's file is picked for every call; with no company selected the call throws.
     const conn = () => {
-      const key = tenant.key();
-      let c = open.get(key);
-      if (!c) {
-        const db = new DatabaseSync(key === 'platform' ? path.join(dataDir, 'platform.db') : path.join(dataDir, 'tenants', `${key}.db`));
+      const key = tenant.statementKey(inTx);
+      let db = open.get(key);
+      if (!db) {
+        db = new DatabaseSync(key === 'platform' ? path.join(dataDir, 'platform.db') : path.join(dataDir, 'tenants', `${key}.db`));
         db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
         db.exec(schemaFor(key));
-        c = { db, depth: 0 };
-        open.set(key, c);
+        open.set(key, db);
       }
-      return c;
+      return db;
     };
     return {
       dialect: 'sqlite',
-      exec: (sql: string) => conn().db.exec(sql),
-      get: <T>(sql: string, ...p: SqlParam[]) => conn().db.prepare(sql).get(...(p as SQLInputValue[])) as T | undefined,
-      all: <T>(sql: string, ...p: SqlParam[]) => conn().db.prepare(sql).all(...(p as SQLInputValue[])) as T[],
-      run: (sql: string, ...p: SqlParam[]) => conn().db.prepare(sql).run(...(p as SQLInputValue[])),
+      exec: (sql: string) => conn().exec(sql),
+      get: <T>(sql: string, ...p: SqlParam[]) => conn().prepare(sql).get(...(p as SQLInputValue[])) as T | undefined,
+      all: <T>(sql: string, ...p: SqlParam[]) => conn().prepare(sql).all(...(p as SQLInputValue[])) as T[],
+      run: (sql: string, ...p: SqlParam[]) => conn().prepare(sql).run(...(p as SQLInputValue[])),
       tx<T>(fn: () => T): T {
-        const c = conn();
-        if (c.depth > 0) return fn(); // nested: join the outer transaction
-        c.db.exec('BEGIN IMMEDIATE'); c.depth = 1;
-        try { const r = fn(); c.db.exec('COMMIT'); return r; } catch (e) { c.db.exec('ROLLBACK'); throw e; } finally { c.depth = 0; }
+        const db = conn();
+        if (inTx !== null) return fn(); // nested: join the outer transaction
+        db.exec('BEGIN IMMEDIATE'); inTx = tenant.key();
+        try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } finally { inTx = null; }
       },
       lockTx() {},
     };

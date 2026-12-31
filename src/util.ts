@@ -45,10 +45,10 @@ async function portrait(file: Express.Multer.File) {
 }
 
 // Wrap a multer middleware so upload errors become flash messages instead of crashes.
-// Multer's stream callbacks lose the company context, so it is restored before carrying on.
+// Multer's stream callbacks lose the company context, so it is restored exactly as it was before carrying on.
 const safeUpload = (mw: Multer, field: string): RequestHandler => (req, res, next) => {
-  const company = tenant.current();
-  mw.single(field)(req, res, (err?: unknown) => tenant.runAs(company, async () => {
+  const restore = tenant.keep();
+  mw.single(field)(req, res, (err?: unknown) => restore(async () => {
     if (err) { req.uploadError = (err as Error).message; req.body = req.body || {}; }
     else if (field === 'photo' && req.file) {
       try { req.file = await portrait(req.file); }

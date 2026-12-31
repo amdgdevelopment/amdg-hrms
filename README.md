@@ -324,8 +324,8 @@ The same code runs on Vercel with a hosted Postgres instead of the local files:
    `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD`, `SMTP_USER`, `SMTP_PASS`, `APP_URL`, `TZ_NAME`.
 4. Deploy. The first start creates the tables and the main administrator.
 
-**Do not use Supabase's Transaction pooler (port 6543).** The portal selects each company's schema for the whole
-database session, which that pooler does not keep, so one company could see another's data. If you connected Supabase
+**Do not use Supabase's Transaction pooler (port 6543).** The portal names each company's schema inside every
+transaction, but it also sets up its connection when it opens it, and it is not tested behind a transaction pooler. If you connected Supabase
 through Vercel's integration, its `POSTGRES_URL` usually points at port 6543: set `DATABASE_URL` yourself, which
 takes priority.
 
@@ -340,6 +340,23 @@ Uploads are stored in the database and limited to 4 MB. Vercel has no always-run
 - The server speaks plain HTTP on port 3000. For access over the internet, put it behind an HTTPS reverse proxy and
   set `TRUST_PROXY=1`.
 - All companies share one timezone, `TZ_NAME` (default `Asia/Kolkata`).
+
+### How companies are kept apart
+
+- Every database call runs for one scope: one company, or the platform database (companies, plans, payments,
+  sessions, email queue). A signed-in request takes the company from its login session. Pages used without signing
+  in take it from the company code or emailed link, and the main administrator from the company chosen in the
+  console.
+- There is no default. A call with no scope selected fails and shows the error page; the platform database is used
+  only where the code asks for it (`tenant.platform`).
+- A transaction stays in the scope it started in; a statement for any other scope is refused.
+- Postgres: the connection starts with an empty `search_path`. Each query runs in a transaction that names the
+  company's schema with `SET LOCAL`, which Postgres drops at `COMMIT` / `ROLLBACK`. A query that gets no answer in
+  60 seconds ends the connection, so a late answer cannot reach the next query. It may still have been carried out.
+- SQLite: the company's file is chosen for every call.
+- Outside a transaction this is three round trips to Postgres for one query, so keep the portal and the database in
+  the same region.
+- The separation is made by the application: all companies share one database login.
 
 ## Not included yet
 
@@ -362,3 +379,8 @@ Vercel looks for functions before the build runs.
 `npm test` builds, then runs both suites against an in-memory Postgres. To test on SQLite, set `DB_DRIVER=sqlite`,
 run `npm run build`, then `node dist/scripts/smoke.js` and `node dist/scripts/tenancy.js` one at a time, each with its
 own empty `DATA_DIR`.
+
+The multi-company suite can also run on a real Postgres: set `TEST_DATABASE_URL` in the shell (it is not read from
+`.env`, and `DATABASE_URL` is never used), then `npm run build` and `node dist/scripts/tenancy.js`. It must be a new,
+disposable database: one that holds anything is refused, and the tests leave their data behind. A second app process
+is started on it, so both companies' requests run at the same time.

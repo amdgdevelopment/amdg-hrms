@@ -341,7 +341,8 @@ router.post('/staff/:id/delete', requireRole('admin'), (req, res) => {
   const reason = String((req.body as Form).reason || '').trim();
   if (!reason) { flash(req, 'err', 'A reason is required to delete a staff record.'); return res.redirect(back); }
 
-  const counts = deleteEmployee(id)!;
+  const { counts, userId } = deleteEmployee(id)!;
+  if (userId) dropSessions(userId);
   audit(req, 'staff_delete', 'employee', id, { name: emp.name, emp_code: emp.emp_code, role: emp.role, reason, deleted: counts });
   flash(req, 'ok', `${emp.name} (${emp.emp_code}) was permanently deleted, with ${counts.attendance} attendance record(s), ${counts.leave} leave application(s) and ${counts.documents} document(s). Rows already sent to the Google Sheet stay there.`);
   res.redirect('/staff');

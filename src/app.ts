@@ -111,12 +111,14 @@ app.use(auth.csrf);
 
 // Health check: confirms the app can reach its database. No login, no data.
 app.get('/healthz', (req, res) => {
-  try { get('SELECT 1 AS ok'); res.set('Cache-Control', 'no-store').json({ ok: true, database: drv.dialect === 'pg' ? 'postgres' : 'sqlite' }); }
+  try { tenant.platform(() => get('SELECT 1 AS ok')); res.set('Cache-Control', 'no-store').json({ ok: true, database: drv.dialect === 'pg' ? 'postgres' : 'sqlite' }); }
   catch { res.status(503).json({ ok: false }); }
 });
 
 app.use('/platform', platformRecovery); // before the main administrator's sign-in gate
 app.use('/platform', platformRoutes);
+// An address the platform routers did not take goes on in the session's own scope, not in theirs.
+app.use('/platform', (req, res, next) => tenant.runAs(req.company, () => next()));
 app.use(registerRoutes);
 app.use(authRoutes);
 app.use(recoveryRoutes);

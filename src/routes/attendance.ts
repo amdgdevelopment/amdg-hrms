@@ -313,6 +313,8 @@ router.post('/attendance/delete', requireRole('admin'), (req, res) => {
 });
 
 // ------------------------------------------------------------ Admin manual entry / correction (reason + audit mandatory)
+// The caller sends the returned id to the Google Sheet, after any transaction has committed: the sheet setting is
+// read from the platform database, which a company transaction must not touch.
 interface ManualEntry { employee_id: number; date: string; check_in?: string; check_out?: string; status: string; reason: string }
 function applyManual(req: Request, { employee_id, date, check_in, check_out, status, reason }: ManualEntry) {
   const ci = T.isTime(check_in) ? check_in.slice(0, 5) + ':00' : null;
@@ -330,7 +332,6 @@ function applyManual(req: Request, { employee_id, date, check_in, check_out, sta
   }
   punches.setSingle(id, employee_id, date, ci, co);
   audit(req, 'attendance_correction', 'attendance', id, { employee_id, date, before: before ? { in: before.check_in, out: before.check_out, status: before.status } : null, after: { in: ci, out: co, status }, reason });
-  sheets.enqueue(id);
   return id;
 }
 
@@ -349,7 +350,7 @@ router.post('/attendance/manual', requireRole('admin'), (req, res) => {
   if (!STATUSES.includes(b.status!)) return fail('Choose a valid status.');
   if (!String(b.reason || '').trim()) return fail('A reason is required for every manual entry.');
   if (!T.isTime(b.check_in) && !T.isTime(b.check_out)) return fail('Enter a check-in and/or check-out time.');
-  applyManual(req, { employee_id: Number(b.employee_id), date: b.date, check_in: b.check_in, check_out: b.check_out, status: b.status!, reason: String(b.reason).trim() });
+  sheets.enqueue(applyManual(req, { employee_id: Number(b.employee_id), date: b.date, check_in: b.check_in, check_out: b.check_out, status: b.status!, reason: String(b.reason).trim() }));
   flash(req, 'ok', 'Attendance saved and recorded in the audit log.');
   res.redirect(`/attendance?date=${b.date}`);
 });
@@ -384,17 +385,19 @@ router.post('/corrections/:id/review', requireRole('admin'), (req, res) => {
   const approve = b.decision === 'approve';
   const remarks = String(b.remarks || '').trim();
   if (!approve && !remarks) { flash(req, 'err', 'Please add remarks when rejecting.'); return res.redirect('/corrections'); }
-  tx(() => {
+  const corrected = tx(() => {
     run('UPDATE attendance_corrections SET status=?,reviewed_by=?,review_remarks=?,reviewed_at=? WHERE id=?', approve ? 'approved' : 'rejected', req.user!.id, remarks, T.stamp(), c.id);
     if (approve) {
       const cur = get<Attendance>('SELECT * FROM attendance WHERE employee_id=? AND date=?', c.employee_id, c.date);
-      applyManual(req, {
+      return applyManual(req, {
         employee_id: c.employee_id, date: c.date,
         check_in: c.check_in || (cur && cur.check_in) || '', check_out: c.check_out || (cur && cur.check_out) || '',
         status: cur ? cur.status : 'Present', reason: `Approved correction request #${c.id}: ${c.reason}`,
       });
     }
+    return null;
   });
+  if (corrected !== null) sheets.enqueue(corrected);
   const emp = get<Id>('SELECT id FROM users WHERE employee_id=?', c.employee_id)!;
   notify(emp.id, `Correction ${approve ? 'approved' : 'rejected'}`, `${T.fmtDate(c.date)}${remarks ? ' – ' + remarks : ''}`, '/corrections');
   audit(req, 'correction_review', 'attendance_correction', c.id, { approve, remarks });

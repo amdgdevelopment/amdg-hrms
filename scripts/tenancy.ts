@@ -1,5 +1,5 @@
 // Multi-company tests: sign-up, isolation between companies, main administrator, subscriptions, photos, email.
-import './env/tenancy';
+import { testDb } from './env/tenancy';
 import net from 'net';
 import nodemailer from 'nodemailer';
 import type { AddressInfo, Socket } from 'net';
@@ -19,7 +19,10 @@ import sharp from 'sharp';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import http from 'http';
+import ExcelJS from 'exceljs';
+import * as pgsync from '../src/driver/pgsync';
 import * as dbCopy from '../src/dbCopy';
 import { setConnector } from '../src/driver/target';
 import type { TargetDb } from '../src/driver/target';
@@ -1187,11 +1190,11 @@ const realError = console.error;
   await owner.post('/platform/logout');
   await owner.post('/platform/logout');
   ok(outs() === outBefore + 1, "a main administrator's sign-out is recorded once");
-  const lamBefore = entries('lam');
+  const lamBefore = entries('lambda');
   muBefore = entries('mu');
   await mia.get('/');
   await mia.post('/logout');
-  ok(entries('mu') === muBefore + 1 && entries('lam') === lamBefore, 'a sign-out is recorded in that company only');
+  ok(entries('mu') === muBefore + 1 && entries('lambda') === lamBefore, 'a sign-out is recorded in that company only');
   type SignIns = { rows: { name: string }[] };
   let shown: SignIns | undefined;
   const render = app.response.render;
@@ -1287,7 +1290,216 @@ const realError = console.error;
   await new Promise((done) => smtp.close(done));
   smtpAt(closed); await stops('no connection');
 
+  await scopeChecks();
+  await driverChecks();
+  await twoCompaniesAtOnce(base);
+
   console.log(`\n${pass} passed, ${fail} failed`);
   server.close();
   process.exit(fail ? 1 : 0);
 })().catch((e) => { realError('ERR', e); process.exit(1); }); // console.error may still be captured here
+
+// The name of the error a call throws, or '' when it does not throw.
+const thrown = (fn: () => unknown) => { try { fn(); return ''; } catch (e) { return (e as Error).name; } };
+
+// ---------- which database a query goes to is never assumed
+async function scopeChecks() {
+  const [a, b] = [saas.companyBySlug('acme')!, saas.companyBySlug('beta')!];
+  const asked = [() => dbm.get('SELECT 1'), () => dbm.all('SELECT 1'), () => dbm.run('DELETE FROM notifications WHERE id=0'), () => dbm.tx(() => 1)];
+  ok(asked.every((q) => thrown(q) === 'NoCompanyError'), 'with no company selected, every kind of database call throws');
+  ok(thrown(() => tenant.runAs(null, () => dbm.get('SELECT 1'))) === 'NoCompanyError' && thrown(() => tenant.runAs({ ...a, id: 0 }, () => dbm.get('SELECT 1'))) === 'NoCompanyError' && tenant.current() === null, 'no company is not the platform database');
+  ok(thrown(() => tenant.runAs(a, () => dbm.get('SELECT 1'))) === '' && thrown(() => dbm.get('SELECT 1')) === 'NoCompanyError', 'and the choice is gone after the query');
+  const dep = () => tenant.runAs(a, () => dbm.get<Cols>("SELECT COUNT(*) c FROM departments WHERE name='Mixed'")!.c);
+  const mixed = (other: () => unknown) => thrown(() => tenant.runAs(a, () => dbm.tx(() => { dbm.run("INSERT INTO departments(name) VALUES('Mixed')"); other(); })));
+  ok(mixed(() => tenant.runAs(b, () => dbm.get('SELECT 1'))) === 'MixedScopeError' && dep() === 0, "a transaction cannot touch another company, and is undone");
+  ok(mixed(() => tenant.platform(() => dbm.get('SELECT 1'))) === 'MixedScopeError' && dep() === 0, 'nor the platform database');
+  ok(mixed(() => tenant.runAs(b, () => dbm.tx(() => 1))) === 'MixedScopeError' && thrown(() => tenant.platform(() => dbm.tx(() => tenant.runAs(a, () => dbm.get('SELECT 1'))))) === 'MixedScopeError', 'not by a nested transaction either, in either direction');
+  ok(dep() === 0 && thrown(() => tenant.runAs(b, () => dbm.tx(() => dbm.get('SELECT 1')))) === '', 'and the next transaction works');
+}
+
+// ---------- the Postgres driver itself, on its own connection (PGlite, or the real database)
+async function driverChecks() {
+  const dir = testDb ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'hr-driver-'));
+  const limit = { timeoutMs: 60000 };
+  const db = pgsync.create(testDb ? { url: testDb } : { dir }, () => 'CREATE TABLE IF NOT EXISTS note (id SERIAL PRIMARY KEY, who TEXT);', limit);
+  const co = (id: number) => ({ ...saas.companyBySlug('acme')!, id });
+  const [a, b] = [co(900001), co(900002)];
+  const add = (who: string) => db.run('INSERT INTO note(who) VALUES(?)', who);
+  const who = (c: typeof a) => tenant.runAs(c, () => db.all<{ who: string }>('SELECT who FROM note ORDER BY id').map((r) => r.who).join());
+  const cleared = () => ['', '""'].includes(db.idlePath());
+  tenant.runAs(a, () => add('A'));
+  tenant.runAs(b, () => add('B'));
+  ok(who(a) === 'A' && who(b) === 'B' && cleared(), 'the connection points at no company after a query');
+  ok(thrown(() => db.get('SELECT 1')) === 'NoCompanyError', 'the driver throws with no company');
+  ok(thrown(() => tenant.runAs(a, () => db.all('SELECT * FROM missing'))) !== '' && cleared(), 'nor after a failed query');
+  ok(thrown(() => tenant.runAs(a, () => db.tx(() => { add('undone'); db.all('SELECT * FROM missing'); }))) !== '' && cleared(), 'nor after a failed transaction');
+  ok(who(a) === 'A' && who(b) === 'B', 'which leaves the connection usable and nothing half done');
+  tenant.runAs(a, () => db.tx(() => add('A2')));
+  ok(who(a) === 'A,A2' && cleared(), 'nor after a committed one');
+
+  // A reply that comes too late must never be taken by the next call.
+  const slow = () => db.all('SELECT pg_sleep(4), who FROM note');
+  limit.timeoutMs = 1000;
+  let message = '';
+  try { tenant.runAs(a, slow); } catch (e) { message = (e as Error).message; }
+  limit.timeoutMs = 60000;
+  ok(/did not answer in time/.test(message), 'a query that takes too long fails');
+  ok(who(b) === 'B' && who(a) === 'A,A2', 'and the next company gets its own rows, not the late reply');
+  let after = '';
+  message = '';
+  try {
+    tenant.runAs(a, () => db.tx(() => {
+      add('half');
+      limit.timeoutMs = 1000;
+      try { slow(); } catch { /* carried on regardless */ }
+      limit.timeoutMs = 60000;
+      try { add('outside'); } catch (e) { after = (e as Error).message; }
+    }));
+  } catch (e) { message = (e as Error).message; }
+  ok(/transaction was lost/.test(after) && /transaction was lost/.test(message) && who(a) === 'A,A2', 'a time-out inside a transaction keeps nothing of it');
+
+  if (testDb) { // Neon closes idle connections: the next query opens a new one
+    const { Client } = require('pg') as typeof import('pg');
+    const other = new Client({ connectionString: testDb, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(testDb) ? false : { rejectUnauthorized: false } });
+    await other.connect();
+    await other.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()');
+    await other.end();
+    await settle();
+    ok(who(b) === 'B' && cleared(), 'after the connection is closed by the server, the next query reconnects');
+  }
+  if (dir) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* still held by the worker (Windows) */ }
+}
+
+// ---------- two companies at the same time: the same ids in both, and neither ever sees the other's data
+async function twoCompaniesAtOnce(base: string) {
+  const marks = ['Qalpha', 'Qbravo'] as const;
+  type Mark = (typeof marks)[number];
+  const other = (m: Mark) => (m === 'Qalpha' ? 'Qbravo' : 'Qalpha');
+  const realError = console.error;
+
+  // A slow stand-in for both companies' Google Sheets.
+  const sheetGot: Record<string, string[]> = { Qalpha: [], Qbravo: [] };
+  const sheet = http.createServer((q, s) => {
+    let body = '';
+    q.on('data', (d) => { body += d; });
+    q.on('end', () => setTimeout(() => { sheetGot[q.url!.slice(1)]!.push(body); s.end('{"ok":true}'); }, 20 + Math.random() * 60));
+  });
+  await new Promise<void>((done) => sheet.listen(0, '127.0.0.1', done));
+  const sheetAt = (m: Mark) => `http://127.0.0.1:${(sheet.address() as AddressInfo).port}/${m}`;
+
+  // On a real database a second app process serves half of the requests, so queries truly run at the same time.
+  const second = testDb ? spawn(process.execPath, [path.join(__dirname, 'serve-check.js')], { env: process.env, stdio: ['pipe', 'pipe', 'inherit'] }) : null;
+  const bases = [base];
+  if (second) bases.push(await new Promise<string>((done, stop) => {
+    second.stdout!.on('data', (d) => { const m = /PORT (\d+)/.exec(String(d)); if (m) done(`http://localhost:${m[1]}`); });
+    second.on('exit', () => stop(new Error('the second app process did not start')));
+  }));
+
+  const yesterday = T.addDays(T.today(), -1);
+  const setUp = async (m: Mark) => {
+    const slug = m.toLowerCase(), pdf = Buffer.from(`%PDF-1.4 ${m} contract`);
+    const company = saas.createCompany({ company: `${m} Works`, slug, name: `${m} Boss`, email: `boss@${slug}.test`, password: 'Boss@12345' });
+    const people = tenant.runAs(company, () => {
+      dbm.setSetting('location_check', '0');
+      dbm.setSetting('sheets_webhook_url', sheetAt(m));
+      dbm.setSetting('sheets_secret', `${m}-secret`);
+      dbm.run('INSERT INTO departments(name) VALUES(?)', `${m} Dept`);
+      const ids = [1, 2, 3].map((n) => dbm.createEmployeeWithUser({ name: `${m} Person ${n}`, email: `p${n}@${slug}.test`, role: 'staff', password: 'Staff@12345', department: `${m} Dept`, mustChange: 0 }));
+      dbm.run("INSERT INTO stored_files(name,mime,size,data) VALUES('shared.pdf','application/pdf',?,?)", pdf.length, pdf);
+      dbm.run("INSERT INTO employee_documents(employee_id,title,file,original_name,created_at) VALUES(?,?,'shared.pdf','c.pdf',?)", ids[0], `${m} contract`, T.stamp());
+      return ids;
+    });
+    const boss = new Client(base), staff = new Client(base);
+    await boss.login(slug, `boss@${slug}.test`, 'Boss@12345');
+    await staff.login(slug, 'p1@' + slug + '.test', 'Staff@12345');
+    return { m, company, people, boss, staff };
+  };
+  const firms = [await setUp(marks[0]), await setUp(marks[1])];
+  ok(firms[0]!.people.join() === firms[1]!.people.join(), `both companies use the same ids (${firms[0]!.people.join(', ')})`);
+
+  const cellsOf = async (buf: Buffer) => {
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(buf as unknown as Parameters<typeof book.xlsx.load>[0]);
+    const out: string[] = [];
+    book.eachSheet((s) => s.eachRow((row) => row.eachCell((c) => { out.push(c.text); })));
+    return out.join('\n');
+  };
+
+  type Firm = (typeof firms)[number];
+  const bad: string[] = [];
+  let made = 0;
+  // Sends a request, to one app process or the other, and checks whose data came back. "own" false: the reply has no body.
+  const check = async (f: Firm, c: Client, method: 'GET' | 'POST', p: string, body?: Body, own = true) => {
+    c.base = bases[made++ % bases.length]!;
+    const r = await c.req(method, p, body);
+    const text = /spreadsheet/.test(r.type) ? await cellsOf(r.buf) : r.buf.toString('utf8');
+    const good = own ? r.status === 200 && text.includes(f.m) : r.status === 302;
+    if (!good || text.includes(other(f.m))) bad.push(`${f.m} ${method} ${p} -> ${r.status}`);
+  };
+  const requests = (f: Firm, round: number) => {
+    const [first, second] = [f.people[0]!, f.people[1]!];
+    const doc = new FormData();
+    doc.append('title', `${f.m} upload ${round}`);
+    doc.append('file', new Blob([`%PDF-1.4 ${f.m} upload ${round}`], { type: 'application/pdf' }), 'u.pdf');
+    const range = `from=${yesterday}&to=${T.today()}`;
+    return [
+      ...['/', '/staff', '/directory', `/staff/${first}`, '/announcements', '/settings', '/audit', `/reports/daily?date=${yesterday}`].map((p) => () => check(f, f.boss, 'GET', p)),
+      ...['csv', 'xlsx'].map((format) => () => check(f, f.boss, 'GET', `/attendance/export?${range}&format=${format}`)),
+      ...['csv', 'xlsx'].map((format) => () => check(f, f.boss, 'GET', `/reports/daily?date=${yesterday}&format=${format}`)),
+      () => check(f, f.boss, 'GET', '/files/shared.pdf'),
+      () => check(f, f.staff, 'GET', '/files/shared.pdf'),
+      () => check(f, f.staff, 'GET', `/staff/${first}`),
+      () => check(f, f.boss, 'POST', `/staff/${second}/docs?_csrf=${f.boss.csrf}`, doc, false),
+      () => check(f, f.boss, 'POST', '/attendance/manual', { employee_id: String(f.people[round % 3]), date: yesterday, check_in: '09:0' + round, check_out: '17:00', status: 'Present', reason: `${f.m} entry ${round}` }, false),
+      () => check(f, f.boss, 'POST', '/announcements', { title: `${f.m} notice ${round}`, body: `${f.m} text`, department_id: '' }, false),
+      () => check(f, f.boss, 'POST', '/settings/sheet/flush', {}, false),
+    ];
+  };
+  console.error = () => {}; // failures are collected in "bad"
+  for (let round = 0; round < 3; round++) {
+    const [x, y] = [requests(firms[0]!, round), requests(firms[1]!, round)];
+    await Promise.all(x.flatMap((q, i) => [q(), y[i]!()]));
+  }
+  console.error = realError;
+  ok(!bad.length, `${made} interleaved requests for two companies, each answered with its own data only${bad.length ? ': ' + bad.slice(0, 5).join('; ') : ''}`);
+
+  const waiting = () => firms.reduce((n, f) => n + tenant.runAs(f.company, () => dbm.get<Cols>('SELECT COUNT(*) c FROM sheet_sync_queue WHERE done=0')!.c), 0);
+  for (let i = 0; i < 40 && waiting(); i++) { await settle(); await firms[0]!.boss.post('/settings/sheet/flush'); await firms[1]!.boss.post('/settings/sheet/flush'); }
+  ok(!waiting() && firms.every((f) => sheetGot[f.m]!.length > 0 && sheetGot[f.m]!.every((b) => b.includes(`${f.m}-secret`) && b.includes(`${f.m} Person`) && !b.includes(other(f.m)))), "each company's Google Sheet was sent its own rows only");
+  for (const f of firms) {
+    const rows = tenant.runAs(f.company, () => ['employee_documents', 'announcements', 'attendance', 'audit_logs', 'notifications', 'employees'].map((t) => JSON.stringify(dbm.all(`SELECT * FROM ${t}`))));
+    const files = tenant.runAs(f.company, () => dbm.all<{ data: Uint8Array }>('SELECT data FROM stored_files').map((x) => Buffer.from(x.data).toString()));
+    ok(files.length === 4 && files.every((x) => x.includes(f.m)) && !rows.join().includes(other(f.m)) && !files.join().includes(other(f.m)), `${f.m}: every upload and record was written to its own database`);
+  }
+
+  // Work that reads the platform database after a company transaction.
+  const [one, two] = [firms[0]!, firms[1]!];
+  await one.staff.get('/corrections');
+  await one.staff.post('/corrections', { date: yesterday, check_in: '08:00', check_out: '16:00', reason: 'Forgot' });
+  const request = tenant.runAs(one.company, () => dbm.get<Cols>("SELECT id FROM attendance_corrections WHERE status='pending'")!.id);
+  const queued = () => tenant.runAs(one.company, () => dbm.get<Cols>('SELECT COUNT(*) c FROM sheet_sync_queue')!.c);
+  const before = queued();
+  await one.boss.get('/corrections');
+  let r = await one.boss.post(`/corrections/${request}/review`, { decision: 'approve', remarks: '' });
+  ok(r.status === 302 && queued() === before + 1 && tenant.runAs(one.company, () => dbm.get<Cols>('SELECT status FROM attendance_corrections WHERE id=?', request)!.status) === 'approved', 'approving a correction saves it and queues it for the sheet');
+
+  for (const f of firms) f.staff.base = f.boss.base = base;
+  ok((await one.staff.get('/healthz')).status === 200 && (await new Client(base).get('/healthz')).status === 200, 'the health check works signed in and signed out');
+  const lost = new Client(base);
+  r = await lost.login('no-such-company', 'someone@x.test', 'Wrong@12345');
+  await lost.get('/login');
+  r = await lost.post('/login', { company: 'no-such-company', identifier: 'someone@x.test', password: 'Wrong@12345' });
+  ok(r.status === 401 && /Incorrect login details/.test(r.t), 'an unknown company code gets the usual refusal');
+
+  await one.boss.get('/settings');
+  r = await one.boss.post('/settings/clear-data', { scope: 'staff', confirm: 'CLEAR TEST DATA', password: 'Boss@12345' });
+  ok(r.status === 302 && tenant.runAs(one.company, () => dbm.get<Cols>("SELECT COUNT(*) c FROM users WHERE role<>'admin'")!.c) === 0, 'clearing staff removes them');
+  ok((await one.staff.get('/profile')).loc === '/login' && (await two.staff.get('/profile')).status === 302 && (await two.staff.get('/directory')).status === 200, 'signs them out, and leaves the other company signed in');
+  await two.boss.get('/staff');
+  r = await two.boss.post(`/staff/${two.people[0]}/delete`, { confirm: tenant.runAs(two.company, () => dbm.get<Cols>('SELECT emp_code FROM employees WHERE id=?', two.people[0])!.emp_code), reason: 'Test' });
+  ok(r.status === 302 && (await two.staff.get('/directory')).loc === '/login', 'deleting a staff record signs that person out');
+
+  // The stand-in sheet and the second process.
+  second?.kill();
+  sheet.close();
+}

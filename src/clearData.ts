@@ -2,6 +2,7 @@
 // designations and leave types. Everything else is removable by category.
 import { get, all, run, tx } from './db';
 import { deleteEmployee } from './staffDelete';
+import { dropSessions } from './auth';
 import type { Count, Id } from './types/rows';
 
 const SCOPES = ['attendance', 'leave', 'notifications', 'announcements', 'calendar', 'holidays', 'audit', 'staff'];
@@ -25,10 +26,11 @@ function clear(scopes: string[]) {
   const want = new Set(scopes.filter((s) => SCOPES.includes(s)));
   const done: Record<string, number> = {};
   const before = counts();
+  const signOut: number[] = [];
   tx(() => {
     if (want.has('staff')) { // every non-administrator, with all their linked data
       const ids = all<Id>("SELECT employee_id AS id FROM users WHERE role<>'admin'").map((r) => r.id);
-      for (const id of ids) deleteEmployee(id);
+      for (const id of ids) { const gone = deleteEmployee(id); if (gone?.userId) signOut.push(gone.userId); }
       done.staff = ids.length;
     }
     if (want.has('attendance')) {
@@ -53,6 +55,7 @@ function clear(scopes: string[]) {
     if (want.has('holidays')) { run("DELETE FROM calendar_events WHERE type='holiday'"); done.holidays = before.holidays; }
     if (want.has('audit')) { run('DELETE FROM audit_logs'); done.audit = before.audit; }
   });
+  for (const userId of signOut) dropSessions(userId); // after the commit: sessions are in the platform database
   return done;
 }
 

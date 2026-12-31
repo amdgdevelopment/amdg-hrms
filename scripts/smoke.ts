@@ -25,7 +25,7 @@ interface Cols {
   used: number; pending: number; photo: string; attachment: string; emp_code: string; in_dist: number; in_lat: number; in_lng: number;
 }
 const company = demo.demoCompany('Admin@12345', 1);
-dbm.run('UPDATE companies SET name=? WHERE id=?', 'AMDG HR', company.id);
+tenant.platform(() => dbm.run('UPDATE companies SET name=? WHERE id=?', 'AMDG HR', company.id));
 tenant.enter(company); // direct database checks below look at this company
 dbm.setSetting('org_name', 'AMDG HR');
 demo.seed();
@@ -131,7 +131,9 @@ class Client {
   // ---------- leave workflow
   const ravi = C(); await ravi.login('ravi@amdghr.local', 'Demo@12345');
   const dir = C(); await dir.login('director@amdghr.local', 'Demo@12345');
-  const d = new Date(); d.setUTCDate(d.getUTCDate() + 15); const d2 = new Date(d); d2.setUTCDate(d2.getUTCDate() + 2);
+  const d = new Date(); d.setUTCDate(d.getUTCDate() + 15);
+  while (d.getUTCDay() !== 1) d.setUTCDate(d.getUTCDate() + 1); // a Monday, so the three days are all working days
+  const d2 = new Date(d); d2.setUTCDate(d2.getUTCDate() + 2);
   const iso = (x: Date) => x.toISOString().slice(0, 10);
   r = await ravi.post('/leave/apply', { leave_type_id: '1', from_date: iso(d), to_date: iso(d2), reason: 'Family function' });
   ok(r.status === 302 && /\/leave\/\d+/.test(r.loc!), 'leave applied');

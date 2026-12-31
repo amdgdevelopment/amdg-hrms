@@ -16,7 +16,14 @@ export interface Driver {
 
 // Messages between the main thread and the Postgres worker (see pgworker).
 export interface WorkerData { url?: string; dir?: string }
-export type WorkerRequest = { schema: string } & ({ op: 'exec'; sql: string } | { op: 'query'; sql: string; params: SqlParam[] });
+// "schema" is the scope the call is for. "tx" marks a statement inside the transaction opened by "begin".
+export type WorkerCall = { schema: string } & (
+  | { op: 'exec'; sql: string; tx: boolean }
+  | { op: 'query'; sql: string; params: SqlParam[]; tx: boolean }
+  | { op: 'provision'; sql: string }
+  | { op: 'begin' | 'commit' | 'rollback' }
+  | { op: 'idlePath' });
+export type WorkerRequest = { id: number } & WorkerCall; // the reply carries the same id
 export interface WorkerResult { rows: unknown[]; rowCount: number | null }
 export interface DbError { message: string; code?: string; detail?: string }
-export type WorkerReply = ({ ok: true } & WorkerResult) | { ok: false; error: DbError };
+export type WorkerReply = { id: number } & (({ ok: true } & WorkerResult) | { ok: false; error: DbError });

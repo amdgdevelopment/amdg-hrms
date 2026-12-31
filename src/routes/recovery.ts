@@ -15,7 +15,7 @@ import * as verification from '../verification';
 import * as platformAdmins from '../platformAdmins';
 import * as loginCode from '../loginCode';
 import type { Request, Response, RequestHandler } from 'express';
-import type { Company, PlatformAdmin } from '../types/rows';
+import type { PlatformAdmin } from '../types/rows';
 import type { Form } from '../types/express';
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -101,15 +101,15 @@ router.post('/reset', secretPage, (req, res) => {
     A.dropSessions(user.id);
   });
   verification.markVerified(company.id, t.email); // the link proved the address
-  signedOut(req, res, company, () => {
+  signedOut(req, res, (fn) => tenant.runAs(company, fn), () => {
     for (const id of [user.email, user.mobile, user.emp_code]) if (id) A.clearFailures(req, `${company.slug}|${id}`);
     audit(req, 'password_reset_self', 'user', user.id, {});
   }, `/login?company=${company.slug}`);
 });
 
 // A fresh session, then the follow-up in the right database, then the sign-in page.
-function signedOut(req: Request, res: Response, company: Company | null, then: () => void, to: string) {
-  req.session.regenerate((err) => tenant.runAs(company, () => {
+function signedOut(req: Request, res: Response, inScope: (fn: () => void) => void, then: () => void, to: string) {
+  req.session.regenerate((err) => inScope(() => {
     req.platformAdmin = null; // the old session is gone, so the log must not name whoever was signed in with it
     then();
     if (!err) flash(req, 'ok', 'Password changed. Sign in with your new password.');
@@ -235,7 +235,7 @@ platformRecovery.post('/reset', asPlatform, guest, secretPage, (req, res) => {
   if (!tokens.consume(link.t)) return deadLink(res, 'platform/reset');
   run('UPDATE platform_admins SET password_hash=?,must_change=0 WHERE id=?', bcrypt.hashSync(b.next!, 10), link.a.id);
   A.dropPlatformSessions(link.a.id, '');
-  signedOut(req, res, null, () => {
+  signedOut(req, res, tenant.platform, () => {
     A.clearFailures(req, link.a.email);
     audit(req, 'platform_password_reset', 'platform_admin', link.a.id, { email: link.a.email });
   }, '/platform/login');

@@ -86,7 +86,7 @@ const TEXT_KEYS: Record<string, string> = { settings: 'key', stored_files: 'name
 
 type Row = Record<string, unknown>;
 // One company's (or the platform's) source database.
-const from = <T>(company: Company | null, fn: () => T) => tenant.runAs(company, fn);
+const from = <T>(company: Company | null, fn: () => T) => (company ? tenant.runAs(company, fn) : tenant.platform(fn));
 
 function* batches(company: Company | null, t: Table): Generator<Row[]> {
   const size = t.name === 'stored_files' ? 5 : 500; // files can be several MB each
