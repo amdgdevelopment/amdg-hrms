@@ -12,7 +12,6 @@ import * as attImport from '../attendanceImport';
 import type { Settings } from '../db';
 import * as qr from '../qr';
 import * as att from '../attendanceStatus';
-import * as sheets from '../sheets';
 import * as punches from '../punches';
 import * as reminders from '../reminders';
 import T from '../time';
@@ -38,7 +37,6 @@ function record(req: Request, res: Response, session: AttendanceSession, geo: Po
   const u: SessionUser = req.user!;
   const r = punches.scan(u.employee_id, session.kind, req.ip, geo);
   if (!r.ok) return showResult(res, false, r.title, r.message);
-  sheets.enqueue(r.id);
   if (r.kind === 'in' && r.late) reminders.lateCheckIn(u.id, u.employee_id, r.now);
   audit(req, r.kind === 'in' ? 'attendance_checkin' : 'attendance_checkout', 'attendance', r.id, { time: r.now, late: !!r.late, early: !!(r.row && r.row.early), totalMinutes: r.total, distanceM: dist });
   const total = `Total worked today: ${T.fmtDur(r.total)}.`;
@@ -184,7 +182,7 @@ router.get('/attendance', (req, res) => {
     return { ...e, ...cell };
   });
   const shown = status ? rows.filter((r) => r.code === status) : rows;
-  res.render('attendance/dashboard', { title: 'Attendance', date, dept, q, status, canExport: canExport(req, res), rows: shown, c, CODES: att.CODES, sync: req.user!.role === 'admin' ? sheets.status() : null, ...lists() });
+  res.render('attendance/dashboard', { title: 'Attendance', date, dept, q, status, canExport: canExport(req, res), rows: shown, c, CODES: att.CODES, ...lists() });
 });
 
 // ------------------------------------------------------------ export, with the screen's filters (staff: own rows only)
@@ -303,18 +301,16 @@ router.post('/attendance/delete', requireRole('admin'), (req, res) => {
   if (!a) { flash(req, 'err', 'There is no attendance record for that person on that date.'); return res.redirect(back); }
   const pcs = punches.intervals(a.id);
   tx(() => {
-    run('DELETE FROM sheet_sync_queue WHERE attendance_id=?', a.id);
+    run('DELETE FROM sheet_sync_queue WHERE attendance_id=?', a.id); // retired Google Sheet queue: clears rows left from before
     run('DELETE FROM attendance_punches WHERE attendance_id=?', a.id);
     run('DELETE FROM attendance WHERE id=?', a.id);
   });
   audit(req, 'attendance_delete', 'attendance', a.id, { employee: `${emp.emp_code} ${emp.name}`, date: b.date, firstIn: a.check_in, lastOut: a.check_out, totalMinutes: a.total_minutes, intervals: pcs.length, reason });
-  flash(req, 'ok', `Attendance record for ${emp.name} on ${T.fmtDate(b.date)} deleted. (A row already sent to the Google Sheet is not removed from the sheet.)`);
+  flash(req, 'ok', `Attendance record for ${emp.name} on ${T.fmtDate(b.date)} deleted.`);
   res.redirect(`/attendance?date=${b.date}`);
 });
 
 // ------------------------------------------------------------ Admin manual entry / correction (reason + audit mandatory)
-// The caller sends the returned id to the Google Sheet, after any transaction has committed: the sheet setting is
-// read from the platform database, which a company transaction must not touch.
 interface ManualEntry { employee_id: number; date: string; check_in?: string; check_out?: string; status: string; reason: string }
 function applyManual(req: Request, { employee_id, date, check_in, check_out, status, reason }: ManualEntry) {
   const ci = T.isTime(check_in) ? check_in.slice(0, 5) + ':00' : null;
@@ -332,7 +328,6 @@ function applyManual(req: Request, { employee_id, date, check_in, check_out, sta
   }
   punches.setSingle(id, employee_id, date, ci, co);
   audit(req, 'attendance_correction', 'attendance', id, { employee_id, date, before: before ? { in: before.check_in, out: before.check_out, status: before.status } : null, after: { in: ci, out: co, status }, reason });
-  return id;
 }
 
 router.get('/attendance/manual', requireRole('admin'), (req, res) => {
@@ -350,7 +345,7 @@ router.post('/attendance/manual', requireRole('admin'), (req, res) => {
   if (!STATUSES.includes(b.status!)) return fail('Choose a valid status.');
   if (!String(b.reason || '').trim()) return fail('A reason is required for every manual entry.');
   if (!T.isTime(b.check_in) && !T.isTime(b.check_out)) return fail('Enter a check-in and/or check-out time.');
-  sheets.enqueue(applyManual(req, { employee_id: Number(b.employee_id), date: b.date, check_in: b.check_in, check_out: b.check_out, status: b.status!, reason: String(b.reason).trim() }));
+  applyManual(req, { employee_id: Number(b.employee_id), date: b.date, check_in: b.check_in, check_out: b.check_out, status: b.status!, reason: String(b.reason).trim() });
   flash(req, 'ok', 'Attendance saved and recorded in the audit log.');
   res.redirect(`/attendance?date=${b.date}`);
 });
@@ -385,31 +380,21 @@ router.post('/corrections/:id/review', requireRole('admin'), (req, res) => {
   const approve = b.decision === 'approve';
   const remarks = String(b.remarks || '').trim();
   if (!approve && !remarks) { flash(req, 'err', 'Please add remarks when rejecting.'); return res.redirect('/corrections'); }
-  const corrected = tx(() => {
+  tx(() => {
     run('UPDATE attendance_corrections SET status=?,reviewed_by=?,review_remarks=?,reviewed_at=? WHERE id=?', approve ? 'approved' : 'rejected', req.user!.id, remarks, T.stamp(), c.id);
     if (approve) {
       const cur = get<Attendance>('SELECT * FROM attendance WHERE employee_id=? AND date=?', c.employee_id, c.date);
-      return applyManual(req, {
+      applyManual(req, {
         employee_id: c.employee_id, date: c.date,
         check_in: c.check_in || (cur && cur.check_in) || '', check_out: c.check_out || (cur && cur.check_out) || '',
         status: cur ? cur.status : 'Present', reason: `Approved correction request #${c.id}: ${c.reason}`,
       });
     }
-    return null;
   });
-  if (corrected !== null) sheets.enqueue(corrected);
   const emp = get<Id>('SELECT id FROM users WHERE employee_id=?', c.employee_id)!;
   notify(emp.id, `Correction ${approve ? 'approved' : 'rejected'}`, `${T.fmtDate(c.date)}${remarks ? ' – ' + remarks : ''}`, '/corrections');
   audit(req, 'correction_review', 'attendance_correction', c.id, { approve, remarks });
   res.redirect('/corrections');
-});
-
-// ------------------------------------------------------------ sheet sync (Admin)
-router.post('/attendance/sheet/resync', requireRole('admin'), async (req, res) => {
-  const ym = T.isMonth((req.body as Form).month) ? (req.body as Form).month! : T.thisMonth();
-  const n = sheets.requeueMonth(ym);
-  flash(req, 'ok', `${n} attendance record(s) for ${T.monthLabel(ym)} queued for the Google Sheet.`);
-  res.redirect('/attendance');
 });
 
 export default router;

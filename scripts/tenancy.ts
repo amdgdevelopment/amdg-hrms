@@ -19,8 +19,7 @@ import sharp from 'sharp';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFile, spawn } from 'child_process';
-import http from 'http';
+import { execFile, execFileSync, spawn } from 'child_process';
 import ExcelJS from 'exceljs';
 import * as pgsync from '../src/driver/pgsync';
 import * as dbCopy from '../src/dbCopy';
@@ -86,6 +85,7 @@ const realError = console.error;
   r = await acme.get('/'); ok(r.status === 200 && /Free trial/.test(r.t) && /company code is/.test(r.t) && /Acme Traders/.test(r.t), 'dashboard shows the trial and the company code');
   await settle();
   ok(mails.some((m) => m.to === 'anil@acme.test' && /Welcome/.test(m.subject)), 'welcome email sent');
+  ok(mails.some((m) => m.to === 'anil@acme.test' && /free for up to 5 active staff/.test(m.text)), 'and says what happens after the trial');
   const beta = C(); await beta.get('/register');
   r = await beta.post('/register', { ...signup, company: 'Beta Ltd' }); ok(r.status === 422 && /already taken/.test(r.t), 'company codes are unique');
   r = await beta.post('/register', { ...signup, slug: 'No Spaces!' }); ok(r.status === 422, 'bad company code rejected');
@@ -193,11 +193,11 @@ const realError = console.error;
   await root.post('/platform/plans', { name: 'Tiny', max_staff: '2', price_month: '10' });
   const tiny = tenant.platform(() => dbm.get<Cols>("SELECT id FROM plans WHERE name='Tiny'")!.id);
   await root.post(`/platform/companies/${acmeId}/subscription`, { plan_id: String(tiny), trial_ends: '2000-01-01', paid_until: '' });
-  r = await anil.get('/staff'); ok(r.status === 402 && /has ended/.test(r.t), 'an expired company is blocked');
-  r = await anil.get('/billing'); ok(r.status === 200 && /expired/.test(r.t), 'its admin can still open the subscription page');
-  r = await staff.get('/'); ok(r.status === 402, 'its staff are blocked too');
+  r = await anil.get('/staff'); ok(r.status === 200 && saas.state(saas.companyById(acmeId)!) === 'free', 'a company whose trial has ended carries on, on the free plan');
+  r = await anil.get('/billing'); ok(r.status === 200 && />free</.test(r.t) && /2 of 5/.test(r.t), 'its subscription page shows the free plan and its limit');
+  r = await staff.get('/'); ok(r.status === 200, 'and its staff can still work');
   await root.post(`/platform/companies/${acmeId}/payment`, { plan_id: String(tiny), months: '1', amount: '10', note: 'UPI 123' });
-  r = await anil.get('/staff'); ok(r.status === 200, 'recording a payment restores access');
+  r = await anil.get('/staff'); ok(r.status === 200 && saas.state(saas.companyById(acmeId)!) === 'active' && saas.planOf(saas.companyById(acmeId)!).id === tiny, 'recording a payment puts it on the paid plan');
   r = await anil.get('/staff/new'); ok(r.status === 302, 'plan staff limit: no add form when full');
   await anil.get('/billing');
   r = await anil.post('/staff', { name: 'Extra', email: 'extra@acme.test', role: 'staff' }); ok(!inCo('acme', () => dbm.get<Cols>("SELECT 1 FROM employees WHERE email='extra@acme.test'")), 'and no third active account is created');
@@ -571,7 +571,8 @@ const realError = console.error;
     inCo(slug, () => { dbm.run('UPDATE employees SET track_attendance=0'); dbm.setSetting('office_start', '10:00'); dbm.setSetting('office_end', '18:00'); dbm.setSetting('grace_minutes', '15'); dbm.setSetting('working_days', '1,2,3,4,5'); });
     return co;
   };
-  newCo('zeta', '2099-12-31'); newCo('eta', '2099-12-31'); newCo('theta', '2029-01-01');
+  newCo('zeta', '2099-12-31'); newCo('eta', '2099-12-31'); newCo('theta', '2029-01-01'); newCo('omega', '2099-12-31');
+  tenant.platform(() => dbm.run("UPDATE companies SET status='suspended' WHERE slug='omega'"));
   const uid = (slug: string, email: string) => inCo(slug, () => dbm.get<Cols>('SELECT u.id FROM users u JOIN employees e ON e.id=u.employee_id WHERE e.email=?', email)!.id);
   const empOf = (email: string) => inCo('zeta', () => dbm.get<Cols>('SELECT id FROM employees WHERE email=?', email)!.id);
   inCo('zeta', () => {
@@ -583,6 +584,14 @@ const realError = console.error;
   });
   inCo('eta', () => person('eve', 'staff', 'eve@eta.test'));
   inCo('theta', () => person('tom', 'staff', 'tom@theta.test'));
+  inCo('omega', () => person('oz', 'staff', 'oz@omega.test'));
+  // sigma is on the Free plan with 6 active accounts, one more than it allows
+  const sigma = newCo('sigma', '2000-01-01');
+  tenant.platform(() => dbm.run("UPDATE companies SET trial_ends='2000-01-01' WHERE id=?", sigma.id));
+  inCo('sigma', () => {
+    for (const n of ['s1', 's2', 's3', 's4', 's5']) person(n, 'staff', `${n}@sigma.test`);
+    dbm.run("INSERT INTO attendance(employee_id,date,check_in,late) SELECT id,'2030-03-03','09:55:00',0 FROM employees WHERE email='s1@sigma.test'");
+  });
   const notes = (slug: string, email: string, title: string) => inCo(slug, () => dbm.get<Cols>('SELECT COUNT(*) c FROM notifications WHERE user_id=? AND title LIKE ?', uid(slug, email), title)!.c);
   const at = (date: string, time: string) => new Date(`${date}T${time}:00+05:30`);
   const NOT_MARKED = 'Attendance not marked', NO_OUT = 'Check-out missing', DIGEST = 'Attendance today', HOL = 'Holiday tomorrow%';
@@ -607,7 +616,8 @@ const realError = console.error;
   ok(['ben', 'cal', 'dot', 'gone', 'new'].every((n) => notes('zeta', `${n}@zeta.test`, NOT_MARKED) === 0), 'not to people who marked, are on leave, inactive or have not joined yet');
   const digest = inCo('zeta', () => dbm.all<Cols>('SELECT body FROM notifications WHERE title=? AND user_id=?', DIGEST, uid('zeta', 'boss@zeta.test')));
   ok(digest.length === 1 && /Not marked: amy/.test(digest[0]!.body) && /Late: ben/.test(digest[0]!.body) && !/cal|dot|gone|new/.test(digest[0]!.body), 'administrators get one daily list of not-marked and late staff');
-  ok(notes('eta', 'eve@eta.test', NOT_MARKED) === 1 && !inCo('eta', () => dbm.get("SELECT 1 FROM notifications WHERE body LIKE '%amy%'")) && notes('theta', 'tom@theta.test', NOT_MARKED) === 0, 'each company is handled on its own; an expired one is skipped');
+  ok(notes('eta', 'eve@eta.test', NOT_MARKED) === 1 && !inCo('eta', () => dbm.get("SELECT 1 FROM notifications WHERE body LIKE '%amy%'")) && notes('theta', 'tom@theta.test', NOT_MARKED) === 1 && notes('omega', 'oz@omega.test', NOT_MARKED) === 0, 'each company is handled on its own; one now on the free plan still gets reminders, a suspended one is skipped');
+  ok(inCo('sigma', () => dbm.get<Cols>('SELECT COUNT(*) c FROM notifications WHERE title IN (?,?,?)', NOT_MARKED, NO_OUT, DIGEST)!.c) === 0, 'a free company over the limit gets no attendance reminders, its administrator no daily list');
   const total = () => inCo('zeta', () => dbm.get<Cols>('SELECT COUNT(*) c FROM notifications')!.c);
   let was = total();
   await reminders.tick(at('2030-03-09', '12:00'));
@@ -966,7 +976,7 @@ const realError = console.error;
   await boss3.post('/platform/contact', { sales_name: 'Priya', sales_email: 'sales@platform.test', sales_phone: '+91 90000 00000' });
   r = await C().get('/'); ok(r.status === 200 && /sales@platform\.test/.test(r.t), 'visitors see the contact address set by the main administrator');
   tenant.platform(() => dbm.run("UPDATE companies SET paid_until='2000-01-01', trial_ends='2000-01-01' WHERE id=?", muId));
-  r = await muBoss.get('/billing'); ok(r.status === 200, 'an expired company opens its subscription page');
+  r = await muBoss.get('/billing'); ok(r.status === 200, 'a lapsed company opens its subscription page');
   r = await mia.post('/billing/request', { plan_id: String(plan), months: '1' }); ok(!waiting(), 'staff cannot ask for a plan');
   const muCsrf = muBoss.csrf; muBoss.csrf = 'x';
   ok((await muBoss.post('/billing/request', { plan_id: String(plan), months: '1' })).status === 403 && !waiting(), 'asking needs the CSRF token');
@@ -993,7 +1003,7 @@ const realError = console.error;
   await muBoss.post('/billing/request', { plan_id: String(plan), period: 'weekly' });
   ok(!waiting(), 'only monthly, quarterly and annual can be asked for');
   r = await muBoss.post('/billing/request', { plan_id: String(plan), period: 'quarterly', note: 'paid by UPI' });
-  ok(r.status === 302 && !!waiting(), 'an expired company can ask for a plan');
+  ok(r.status === 302 && !!waiting(), 'a lapsed company can ask for a plan');
   await muBoss.post('/billing/request', { plan_id: String(plan), period: 'annual' });
   ok(tenant.platform(() => dbm.get<Cols>('SELECT COUNT(*) c FROM plan_requests WHERE company_id=?', muId)!.c) === 1, 'only one request waits at a time');
   await muBoss.post('/billing/request/cancel');
@@ -1044,7 +1054,7 @@ const realError = console.error;
   tenant.platform(() => dbm.run("UPDATE companies SET paid_until='2099-12-31' WHERE id=?", muId));
 
   // ---------- plan cards and module switches
-  const keys = ['attendance', 'leave', 'announcements', 'reports', 'idcards', 'sheets', 'email'];
+  const keys = ['attendance', 'leave', 'announcements', 'reports', 'idcards', 'email'];
   const editPlan = async (modules: string[]) => {
     const f = new URLSearchParams({ _csrf: boss3.csrf, name: 'Business', max_staff: '100', price_month: '2999', original_price: '3999', tagline: 'For growing teams', features: 'Priority support', sort_order: '0', active: 'on', has_modules: '1' });
     for (const m of modules) f.append('modules', m);
@@ -1210,6 +1220,9 @@ const realError = console.error;
   mails.length = 0;
   }
 
+  await freePlanChecks(base);
+  freePlanStartup();
+
   // ---------- every email has a themed HTML form beside its plain text
   type Html = Mail & { html: string; attachments: { cid: string }[] };
   const htmlOf = (to: string) => mails.filter((m) => m.to === to).pop() as Html;
@@ -1299,6 +1312,158 @@ const realError = console.error;
   process.exit(fail ? 1 : 0);
 })().catch((e) => { realError('ERR', e); process.exit(1); }); // console.error may still be captured here
 
+// ---------- the Free plan: where it applies, and its limit on every path that adds an active account
+async function freePlanChecks(base: string) {
+  const C = () => new Client(base);
+  const twoFactor = process.env.PLATFORM_2FA;
+  process.env.PLATFORM_2FA = '0';
+  const chief = C(); await chief.get('/platform/login');
+  await chief.post('/platform/login', { email: 'root@platform.test', password: 'Root@Reset123' });
+  await chief.get('/platform');
+  const freeId = saas.freePlanId();
+  const free = () => saas.planById(freeId)!;
+  ok(free()?.name === 'Free' && free().max_staff === 5 && free().price_month === 0, 'there is a Free plan for 5 staff');
+  const card = saas.planCards(true).find((p) => p.id === freeId)!;
+  ok(card.free && card.modules.length === 6 && saas.signupPlan(undefined)!.price_month > 0, 'it has every module, and a trial does not start on it');
+
+  // a trial, then free
+  saas.createCompany({ company: 'Fresh Co', slug: 'fresh', name: 'Fia', email: 'fia@fresh.test', password: 'Fresh@12345' });
+  const owner = C(); await owner.login('fresh', 'fia@fresh.test', 'Fresh@12345');
+  const fresh = () => saas.companyBySlug('fresh')!;
+  const id = fresh().id;
+  ok(saas.state(fresh()) === 'trial' && saas.planOf(fresh()).id !== freeId, 'sign-up starts a trial of a paid plan');
+  tenant.platform(() => dbm.run("UPDATE companies SET trial_ends='2000-01-01' WHERE id=?", id));
+  const row = JSON.stringify(fresh());
+  await owner.get('/staff');
+  ok(saas.state(fresh()) === 'free' && saas.planOf(fresh()).id === freeId && (await owner.get('/attendance')).status === 200 && JSON.stringify(fresh()) === row, 'when the trial ends the company is free, and its record is not rewritten');
+
+  const inFresh = <T>(fn: () => T) => tenant.runAs(fresh(), fn);
+  const active = () => inFresh(() => dbm.get<Cols>("SELECT COUNT(*) c FROM users WHERE status='active'")!.c);
+  const empId = (email: string) => inFresh(() => dbm.get<Cols>('SELECT id FROM employees WHERE email=?', email)?.id);
+  const userId = (email: string) => inFresh(() => dbm.get<Cols>('SELECT u.id FROM users u JOIN employees e ON e.id=u.employee_id WHERE e.email=?', email)!.id);
+  const add = (n: string) => owner.post('/staff', { name: n, email: `${n}@fresh.test`, role: 'staff', password: 'Staff@12345' });
+  for (const n of ['s1', 's2', 's3', 's4']) await add(n);
+  ok(active() === 5, 'a fifth active account is accepted, the administrator included');
+  let r = await add('s5'); ok(r.status === 422 && /Free plan allows 5/.test(r.t) && !empId('s5@fresh.test') && active() === 5, 'a sixth is refused');
+  ok((await owner.get('/staff/new')).status === 302, 'and no add form is offered');
+  const setStatus = (email: string, status: string) => owner.post(`/staff/${empId(email)}/status`, { status });
+  await setStatus('s1@fresh.test', 'inactive');
+  await add('s5'); ok(active() === 5 && !!empId('s5@fresh.test'), 'deactivating someone frees a place');
+  await setStatus('s1@fresh.test', 'active');
+  r = await owner.get(`/staff/${empId('s1@fresh.test')}`); ok(/Free plan allows 5/.test(r.t) && active() === 5, 'reactivating is refused while full');
+  await setStatus('s5@fresh.test', 'inactive');
+  await setStatus('s1@fresh.test', 'active'); ok(active() === 5, 'and accepted when there is room');
+
+  // the main administrator's paths
+  const co = `/platform/companies/${id}`;
+  const addAdmin = (n: string) => chief.post(`${co}/admins`, { name: n, email: `${n}@fresh.test` });
+  const shown = async () => (await chief.get(co)).t;
+  await addAdmin('a2'); ok(/Free plan allows 5/.test(await shown()) && !empId('a2@fresh.test') && active() === 5, 'no sixth account by adding an administrator');
+  await setStatus('s4@fresh.test', 'inactive');
+  await addAdmin('a2'); ok(!!empId('a2@fresh.test') && active() === 5, 'an administrator takes a free place');
+  const a2 = userId('a2@fresh.test');
+  const hash = () => inFresh(() => dbm.get<Cols>('SELECT password_hash FROM users WHERE id=?', a2)!.password_hash);
+  await chief.post(`${co}/admins/${a2}/status`, { status: 'inactive' });
+  await setStatus('s4@fresh.test', 'active');
+  const before = hash();
+  await chief.post(`${co}/admins/${a2}/reset`);
+  ok(/Free plan allows 5/.test(await shown()) && hash() === before && active() === 5, 'nor by resetting an inactive administrator');
+  await chief.post(`${co}/admins/${a2}/status`, { status: 'active' });
+  ok(/Free plan allows 5/.test(await shown()) && active() === 5, 'nor by reactivating one');
+  await setStatus('s4@fresh.test', 'inactive');
+  await chief.post(`${co}/admins/${a2}/reset`); ok(active() === 5 && hash() !== before, 'a reset reactivates when there is room');
+  await chief.post(`${co}/admins/${a2}/status`, { status: 'inactive' });
+  await chief.post(`${co}/admins/${a2}/status`, { status: 'active' }); ok(active() === 5, 'and so does reactivating');
+
+  // Free takes no money
+  const payments = () => tenant.platform(() => dbm.get<Cols>('SELECT COUNT(*) c FROM payments WHERE company_id=?', id)!.c);
+  await chief.post(`${co}/payment`, { plan_id: String(freeId), period: 'monthly', amount: '0' });
+  ok(payments() === 0 && /takes no payments/.test(await shown()), 'a payment for the Free plan is refused');
+  await owner.get('/billing');
+  await owner.post('/billing/request', { plan_id: String(freeId), period: 'monthly' });
+  ok(!tenant.platform(() => dbm.get('SELECT 1 FROM plan_requests WHERE company_id=?', id)) && /needs no request/.test((await owner.get('/billing')).t), 'and so is a request for it');
+  await chief.get('/platform/plans');
+  const editFree = (more: Record<string, string>) => chief.post(`/platform/plans/${freeId}`, { name: 'Free', max_staff: '5', price_month: '0', active: '1', ...more });
+  await editFree({ price_month: '10' });
+  await editFree({ price_quarter: '5' });
+  await editFree({ price_year: '5' });
+  ok(free().price_month === 0 && free().price_quarter === null && free().price_year === null, 'the Free plan cannot be given a price');
+  await editFree({}); ok(/Plan saved/.test((await chief.get('/platform/plans')).t), 'its other details can be edited');
+
+  // more than 5 active when a subscription ends
+  const plan = tenant.platform(() => dbm.get<Cols>("SELECT id FROM plans WHERE name='Business'")!.id);
+  const pay = () => chief.post(`${co}/payment`, { plan_id: String(plan), period: 'monthly', amount: '2999' });
+  await shown(); await pay();
+  await add('s6'); await add('s7');
+  await setStatus('s4@fresh.test', 'active');
+  ok(active() === 8 && saas.overLimit(fresh()) === null, 'a paid plan allows more');
+  // the Free plan still applies after a lapse when it is no longer offered
+  tenant.platform(() => dbm.run('UPDATE plans SET active=0 WHERE id=?', freeId));
+  r = await owner.get('/billing');
+  ok(/The Free plan allows 5, administrators included/.test(r.t) && !/<h3>Free/.test(r.t), 'an unoffered Free plan is still warned about, without its card');
+  tenant.platform(() => dbm.run('UPDATE plans SET active=1 WHERE id=?', freeId));
+  const staff = C(); await staff.login('fresh', 's2@fresh.test', 'Staff@12345');
+  inFresh(() => dbm.run('UPDATE users SET must_change=0'));
+  tenant.platform(() => dbm.run("UPDATE companies SET paid_until='2000-01-01' WHERE id=?", id));
+  ok(saas.state(fresh()) === 'free' && saas.overLimit(fresh())?.used === 8 && active() === 8, 'when it ends, nobody is deactivated or removed');
+  r = await staff.get('/'); ok(r.status === 402 && /allows 5 active staff/.test(r.t), 'staff are blocked while there are too many');
+  ok((await staff.get('/staff')).status === 402 && (await staff.get('/attendance')).status === 402, 'on every page');
+  for (const p of ['/', '/settings', '/attendance', '/staff/new', `/staff/${empId('s2@fresh.test')}/edit`]) ok((await owner.get(p)).status === 402, `over the limit the administrator cannot open ${p.replace(/\d+/, ':id')}`);
+  ok((await owner.get('/staff')).status === 200 && (await owner.get(`/staff/${empId('s2@fresh.test')}`)).status === 200 && (await owner.get('/billing')).status === 200, 'but sees the staff and the subscription');
+  const s2 = empId('s2@fresh.test');
+  r = await owner.get(`/staff/${s2}`);
+  const blockedLinks = ['href="/profile"', `href="/staff/${s2}/edit"`, `action="/staff/${s2}/schedule"`, `action="/staff/${s2}/delete"`, `action="/staff/${s2}/reset"`, `action="/staff/${s2}/docs"`, `href="/idcard/${s2}"`, 'href="/"', 'href="/settings"', 'href="/notifications"'];
+  const shownLinks = blockedLinks.filter((x) => r.t.includes(x));
+  ok(!shownLinks.length, `over the limit nothing that is refused is offered ${shownLinks.join(' ')}`);
+  ok([`action="/staff/${s2}/status"`, '>Deactivate<', 'href="/staff"', 'href="/billing"', 'href="/account/password"', 'action="/logout"'].every((x) => r.t.includes(x)), 'while Deactivate, the staff list, Subscription, password and sign out stay');
+  ok((await add('s8')).status === 402 && !empId('s8@fresh.test'), 'and cannot add anyone');
+  await setStatus('s7@fresh.test', 'inactive'); await setStatus('s6@fresh.test', 'inactive');
+  ok(active() === 6 && (await owner.get('/')).status === 402, 'still restricted at 6');
+  await setStatus('s4@fresh.test', 'inactive');
+  ok(active() === 5 && (await owner.get('/')).status === 200 && (await staff.get('/')).status === 200, 'full access returns at 5');
+  await shown(); await pay(); await add('s8');
+  tenant.platform(() => dbm.run("UPDATE companies SET paid_until='2000-01-01' WHERE id=?", id));
+  ok(saas.overLimit(fresh()) !== null && (await staff.get('/')).status === 402, 'over the limit again');
+  await shown(); await pay();
+  ok((await staff.get('/')).status === 200, 'and paying restores access');
+
+  // suspended stays blocked
+  tenant.platform(() => dbm.run("UPDATE companies SET paid_until=NULL, status='suspended' WHERE id=?", id));
+  const was = active();
+  r = await owner.get('/staff'); ok(r.status === 402 && /suspended/.test(r.t) && saas.state(fresh()) === 'suspended', 'a suspended company is blocked, free plan or not');
+  await setStatus('s2@fresh.test', 'inactive');
+  ok(active() === was && (await staff.get('/')).status === 402, 'and nothing can be done in it');
+
+  // added by the main administrator on the Free plan
+  await chief.get('/platform/companies/new');
+  r = await chief.post('/platform/companies', { company: 'Gratis', slug: 'gratis', name: 'Gia', email: 'gia@gratis.test', plan_id: String(freeId) });
+  const gratis = saas.companyBySlug('gratis')!;
+  ok(r.status === 302 && gratis.plan_id === freeId && gratis.trial_ends === null && saas.state(gratis) === 'free', 'a company added on the Free plan gets no trial date');
+  ok((await chief.get('/platform')).status === 200 && (await chief.get('/platform/dashboard')).status === 200 && (await chief.get('/platform/finance')).status === 200, 'the console pages show free companies');
+  process.env.PLATFORM_2FA = twoFactor;
+}
+
+// ---------- the Free plan is made once, on a new install and on one that already has plans
+function freePlanStartup() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-plan-'));
+  const driver = process.env.DB_DRIVER === 'sqlite' ? 'sqlite' : 'pglite';
+  type Found = { free: number; plans: { id: number; name: string; max_staff: number; price_month: number; active: number }[] };
+  const boot = (...sql: string[]): Found => JSON.parse(/RESULT (.*)/.exec(execFileSync(process.execPath, [path.join(__dirname, 'plan-check.js'), ...sql],
+    { env: { ...process.env, DB_DRIVER: driver, DATABASE_URL: '', DATA_DIR: dir, PGLITE_DIR: dir }, encoding: 'utf8' }))![1]!) as Found;
+  const named = (f: Found) => f.plans.map((p) => p.name).join();
+  const forget = ["DELETE FROM settings WHERE key='free_plan_id'", "DELETE FROM plans WHERE name='Free'"];
+
+  const first = boot();
+  ok(named(first) === 'Starter,Business,Enterprise,Free' && first.free === first.plans[3]!.id && first.plans[3]!.max_staff === 5, 'a new install gets one Free plan');
+  ok(JSON.stringify(boot(...forget, "INSERT INTO plans(name,max_staff,price_month) VALUES('free',9,50)")) === JSON.stringify(first), 'and a restart adds nothing');
+  const paid = boot();
+  ok(named(paid) === 'Starter,Business,Enterprise,free,Free (5 staff)' && paid.free === paid.plans[4]!.id && paid.plans[3]!.price_month === 50 && paid.plans[3]!.max_staff === 9, 'an existing paid plan called Free is left alone');
+  boot("DELETE FROM settings WHERE key='free_plan_id'", "DELETE FROM plans WHERE name='Free (5 staff)'", "UPDATE plans SET price_month=0, active=0 WHERE name='free'");
+  const adopted = boot();
+  ok(adopted.plans.length === 4 && adopted.free === adopted.plans[3]!.id && adopted.plans[3]!.max_staff === 9 && adopted.plans[3]!.active === 0, 'one that costs nothing is adopted as it is');
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 // The name of the error a call throws, or '' when it does not throw.
 const thrown = (fn: () => unknown) => { try { fn(); return ''; } catch (e) { return (e as Error).name; } };
 
@@ -1377,16 +1542,6 @@ async function twoCompaniesAtOnce(base: string) {
   const other = (m: Mark) => (m === 'Qalpha' ? 'Qbravo' : 'Qalpha');
   const realError = console.error;
 
-  // A slow stand-in for both companies' Google Sheets.
-  const sheetGot: Record<string, string[]> = { Qalpha: [], Qbravo: [] };
-  const sheet = http.createServer((q, s) => {
-    let body = '';
-    q.on('data', (d) => { body += d; });
-    q.on('end', () => setTimeout(() => { sheetGot[q.url!.slice(1)]!.push(body); s.end('{"ok":true}'); }, 20 + Math.random() * 60));
-  });
-  await new Promise<void>((done) => sheet.listen(0, '127.0.0.1', done));
-  const sheetAt = (m: Mark) => `http://127.0.0.1:${(sheet.address() as AddressInfo).port}/${m}`;
-
   // On a real database a second app process serves half of the requests, so queries truly run at the same time.
   const second = testDb ? spawn(process.execPath, [path.join(__dirname, 'serve-check.js')], { env: process.env, stdio: ['pipe', 'pipe', 'inherit'] }) : null;
   const bases = [base];
@@ -1401,8 +1556,6 @@ async function twoCompaniesAtOnce(base: string) {
     const company = saas.createCompany({ company: `${m} Works`, slug, name: `${m} Boss`, email: `boss@${slug}.test`, password: 'Boss@12345' });
     const people = tenant.runAs(company, () => {
       dbm.setSetting('location_check', '0');
-      dbm.setSetting('sheets_webhook_url', sheetAt(m));
-      dbm.setSetting('sheets_secret', `${m}-secret`);
       dbm.run('INSERT INTO departments(name) VALUES(?)', `${m} Dept`);
       const ids = [1, 2, 3].map((n) => dbm.createEmployeeWithUser({ name: `${m} Person ${n}`, email: `p${n}@${slug}.test`, role: 'staff', password: 'Staff@12345', department: `${m} Dept`, mustChange: 0 }));
       dbm.run("INSERT INTO stored_files(name,mime,size,data) VALUES('shared.pdf','application/pdf',?,?)", pdf.length, pdf);
@@ -1452,7 +1605,7 @@ async function twoCompaniesAtOnce(base: string) {
       () => check(f, f.boss, 'POST', `/staff/${second}/docs?_csrf=${f.boss.csrf}`, doc, false),
       () => check(f, f.boss, 'POST', '/attendance/manual', { employee_id: String(f.people[round % 3]), date: yesterday, check_in: '09:0' + round, check_out: '17:00', status: 'Present', reason: `${f.m} entry ${round}` }, false),
       () => check(f, f.boss, 'POST', '/announcements', { title: `${f.m} notice ${round}`, body: `${f.m} text`, department_id: '' }, false),
-      () => check(f, f.boss, 'POST', '/settings/sheet/flush', {}, false),
+      () => check(f, f.boss, 'POST', '/settings/designations', { name: `${f.m} title ${round}` }, false),
     ];
   };
   console.error = () => {}; // failures are collected in "bad"
@@ -1463,13 +1616,11 @@ async function twoCompaniesAtOnce(base: string) {
   console.error = realError;
   ok(!bad.length, `${made} interleaved requests for two companies, each answered with its own data only${bad.length ? ': ' + bad.slice(0, 5).join('; ') : ''}`);
 
-  const waiting = () => firms.reduce((n, f) => n + tenant.runAs(f.company, () => dbm.get<Cols>('SELECT COUNT(*) c FROM sheet_sync_queue WHERE done=0')!.c), 0);
-  for (let i = 0; i < 40 && waiting(); i++) { await settle(); await firms[0]!.boss.post('/settings/sheet/flush'); await firms[1]!.boss.post('/settings/sheet/flush'); }
-  ok(!waiting() && firms.every((f) => sheetGot[f.m]!.length > 0 && sheetGot[f.m]!.every((b) => b.includes(`${f.m}-secret`) && b.includes(`${f.m} Person`) && !b.includes(other(f.m)))), "each company's Google Sheet was sent its own rows only");
   for (const f of firms) {
-    const rows = tenant.runAs(f.company, () => ['employee_documents', 'announcements', 'attendance', 'audit_logs', 'notifications', 'employees'].map((t) => JSON.stringify(dbm.all(`SELECT * FROM ${t}`))));
+    const rows = tenant.runAs(f.company, () => ['employee_documents', 'announcements', 'attendance', 'audit_logs', 'notifications', 'employees', 'designations'].map((t) => JSON.stringify(dbm.all(`SELECT * FROM ${t}`))));
     const files = tenant.runAs(f.company, () => dbm.all<{ data: Uint8Array }>('SELECT data FROM stored_files').map((x) => Buffer.from(x.data).toString()));
-    ok(files.length === 4 && files.every((x) => x.includes(f.m)) && !rows.join().includes(other(f.m)) && !files.join().includes(other(f.m)), `${f.m}: every upload and record was written to its own database`);
+    const titles = tenant.runAs(f.company, () => dbm.get<Cols>('SELECT COUNT(*) c FROM designations WHERE name LIKE ?', `${f.m} title %`)!.c);
+    ok(titles === 3 && files.length === 4 && files.every((x) => x.includes(f.m)) && !rows.join().includes(other(f.m)) && !files.join().includes(other(f.m)), `${f.m}: every upload and record was written to its own database`);
   }
 
   // Work that reads the platform database after a company transaction.
@@ -1477,11 +1628,22 @@ async function twoCompaniesAtOnce(base: string) {
   await one.staff.get('/corrections');
   await one.staff.post('/corrections', { date: yesterday, check_in: '08:00', check_out: '16:00', reason: 'Forgot' });
   const request = tenant.runAs(one.company, () => dbm.get<Cols>("SELECT id FROM attendance_corrections WHERE status='pending'")!.id);
-  const queued = () => tenant.runAs(one.company, () => dbm.get<Cols>('SELECT COUNT(*) c FROM sheet_sync_queue')!.c);
-  const before = queued();
   await one.boss.get('/corrections');
   let r = await one.boss.post(`/corrections/${request}/review`, { decision: 'approve', remarks: '' });
-  ok(r.status === 302 && queued() === before + 1 && tenant.runAs(one.company, () => dbm.get<Cols>('SELECT status FROM attendance_corrections WHERE id=?', request)!.status) === 'approved', 'approving a correction saves it and queues it for the sheet');
+  const saved = tenant.runAs(one.company, () => dbm.get<{ status: string; check_in: string; check_out: string }>('SELECT c.status, a.check_in, a.check_out FROM attendance_corrections c JOIN attendance a ON a.employee_id=c.employee_id AND a.date=c.date WHERE c.id=?', request));
+  ok(r.status === 302 && saved?.status === 'approved' && saved.check_in === '08:00:00' && saved.check_out === '16:00:00', 'approving a correction saves the approval and the attendance');
+
+  // The last free place, asked for many times at once (from both processes on a real database).
+  const last = await setUp('Qfinal' as Mark);
+  tenant.platform(() => dbm.run('UPDATE companies SET plan_id=? WHERE id=?', saas.freePlanId(), last.company.id));
+  await last.boss.get('/staff');
+  const tries = await Promise.all(Array.from({ length: 8 }, (_, i) => {
+    const c = new Client(bases[i % bases.length]!);
+    c.jar = last.boss.jar; c.csrf = last.boss.csrf;
+    return c.post('/staff', { name: `Last ${i}`, email: `last${i}@qfinal.test`, role: 'staff', password: 'Staff@12345' });
+  }));
+  const full = tenant.runAs(last.company, () => dbm.get<Cols>("SELECT COUNT(*) c FROM users WHERE status='active'")!.c);
+  ok(full === 5 && tries.filter((x) => x.status === 302).length === 1 && tries.filter((x) => x.status === 422).length === 7, 'requests at the same time cannot take more than the last place');
 
   for (const f of firms) f.staff.base = f.boss.base = base;
   ok((await one.staff.get('/healthz')).status === 200 && (await new Client(base).get('/healthz')).status === 200, 'the health check works signed in and signed out');
@@ -1499,7 +1661,5 @@ async function twoCompaniesAtOnce(base: string) {
   r = await two.boss.post(`/staff/${two.people[0]}/delete`, { confirm: tenant.runAs(two.company, () => dbm.get<Cols>('SELECT emp_code FROM employees WHERE id=?', two.people[0])!.emp_code), reason: 'Test' });
   ok(r.status === 302 && (await two.staff.get('/directory')).loc === '/login', 'deleting a staff record signs that person out');
 
-  // The stand-in sheet and the second process.
   second?.kill();
-  sheet.close();
 }

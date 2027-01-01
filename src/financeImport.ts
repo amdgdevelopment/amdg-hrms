@@ -33,6 +33,7 @@ function check(records: Record_[]) {
     const company = companies.get(code.toLowerCase()), plan = plans.get(planName.toLowerCase());
     if (!company) bad.push(`Unknown company code "${code.slice(0, 30)}".`);
     if (!plan) bad.push(`Unknown plan "${planName.slice(0, 30)}".`);
+    else if (saas.isFreePlan(plan.id)) bad.push('The Free plan takes no payments.');
     const date = dateText(cells.date);
     if (!date) bad.push('Date must be a real date as YYYY-MM-DD.');
     else if (date > today) bad.push('Date is in the future.');

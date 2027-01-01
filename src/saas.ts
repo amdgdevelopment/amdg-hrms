@@ -1,12 +1,13 @@
 // Companies, plans and subscriptions.
 import * as tenant from './tenant';
-import { get, all, run, initCompanyData, createEmployeeWithUser } from './db';
+import { get, all, run, tx, drv, initCompanyData, createEmployeeWithUser } from './db';
 import T from './time';
 import type { Company, Count, Payment, Plan, PlanDetails } from './types/rows';
 import { MODULES, everything, type ModuleKey, type Modules } from './modules';
 import type { Form } from './types/express';
 
-export type SubscriptionState = 'trial' | 'active' | 'expired' | 'suspended';
+// 'expired' is left only for a platform without a Free plan, which start-up does not allow.
+export type SubscriptionState = 'trial' | 'active' | 'free' | 'expired' | 'suspended';
 
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS) || 14;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
@@ -40,27 +41,65 @@ const priceFor = (plan: Prices, months: number) => periodsOf(plan).find((p) => p
 const periodMonths = (f: Form) => PERIODS.find((p) => (f.period !== undefined ? p.key === f.period : String(p.months) === f.months))?.months ?? null;
 const payments = (companyId: number) => inPlatform(() => all<Payment & { plan: string }>('SELECT p.*, l.name plan FROM payments p JOIN plans l ON l.id=p.plan_id WHERE company_id=? ORDER BY p.created_at DESC, p.id DESC', companyId));
 
-// trial | active | expired | suspended
+// The plan marked as free (see ensureFreePlan in db.ts). The mark never moves once set, so it is read once.
+let freeId = 0;
+function freePlanId() {
+  if (!freeId) freeId = Number(inPlatform(() => get<{ value: string }>("SELECT value FROM settings WHERE key='free_plan_id'"))?.value) || 0;
+  return freeId;
+}
+const isFreePlan = (planId: number) => planId === freePlanId();
+const freePlan = () => planById(freePlanId());
+
+// On the Free plan, or with the trial and paid dates behind it. Worked out on each read; no company row is changed.
+const onFree = (company: Company, today = T.today()) => !!freePlanId() && (isFreePlan(company.plan_id)
+  || !((company.paid_until && company.paid_until >= today) || (company.trial_ends && company.trial_ends >= today)));
+// The plan whose staff limit, modules and name apply now, suspended or not.
+const effectivePlanId = (company: Company) => (onFree(company) ? freePlanId() : company.plan_id);
+const planOf = (company: Company) => planById(effectivePlanId(company))!;
+
+// trial | active | free | expired | suspended
 function state(company: Company, today = T.today()): SubscriptionState {
   if (company.status === 'suspended') return 'suspended';
+  if (onFree(company, today)) return 'free';
   if (company.paid_until && company.paid_until >= today) return 'active';
   if (company.trial_ends && company.trial_ends >= today) return 'trial';
   return 'expired';
 }
-const usable = (company: Company) => ['trial', 'active'].includes(state(company));
+const usable = (company: Company, today = T.today()) => ['trial', 'active', 'free'].includes(state(company, today));
 const endsOn = (company: Company) => [company.paid_until, company.trial_ends].filter(Boolean).sort().pop() || null;
 
 const activeStaff = (company: Company) => tenant.runAs(company, () => get<Count>("SELECT COUNT(*) c FROM users WHERE status='active'")!.c);
 
-// Message when the plan has no room for another active account, otherwise null.
+const fullMessage = (plan: Plan) => `Your ${plan.name} plan allows ${plan.max_staff} active staff. Deactivate someone or upgrade the plan.`;
+// Message when the plan has no room for another active account, otherwise null. For showing a form: whatever adds
+// or reactivates an account goes through takePlace.
 function staffLimitError(company: Company) {
-  const plan = planById(company.plan_id)!;
-  if (activeStaff(company) < plan.max_staff) return null;
-  return `Your ${plan.name} plan allows ${plan.max_staff} active staff. Deactivate someone or upgrade the plan.`;
+  const plan = planOf(company);
+  return activeStaff(company) < plan.max_staff ? null : fullMessage(plan);
 }
 
-// The plan a new company starts on: the one asked for, else the cheapest active one. None if no plan is active.
-const signupPlan = (planId: number | undefined) => inPlatform(() => (planId && planById(planId)) || get<Plan>(`${PLAN_SQL} WHERE p.active=1 ORDER BY p.price_month,p.id LIMIT 1`));
+// Adds or reactivates an active account only if the plan has room. "write" runs in the company's database, in the
+// same locked transaction as the count, so two requests cannot take the last place. The plan is read first: the
+// platform database cannot be reached from inside that transaction. "needed" false: the account is active already.
+function takePlace<T>(company: Company, write: () => T, needed: () => boolean = () => true): { full: string; value?: undefined } | { full?: undefined; value: T } {
+  const plan = planOf(company);
+  return tenant.runAs(company, () => tx(() => {
+    drv.lockTx();
+    if (needed() && activeStaff(company) >= plan.max_staff) return { full: fullMessage(plan) };
+    return { value: write() };
+  }));
+}
+
+// A free company with more active accounts than the plan allows (after a trial or a subscription ends). Nothing is
+// removed; only its administrator can work until there are few enough. Null otherwise.
+function overLimit(company: Company) {
+  if (state(company) !== 'free') return null;
+  const max = planOf(company).max_staff, used = activeStaff(company);
+  return used > max ? { used, max } : null;
+}
+
+// The plan a new company starts on: the one asked for, else the cheapest active paid one. None if no such plan is active.
+const signupPlan = (planId: number | undefined) => inPlatform(() => (planId && planById(planId)) || get<Plan>(`${PLAN_SQL} WHERE p.active=1 AND p.id<>? ORDER BY p.price_month,p.id LIMIT 1`, freePlanId()));
 
 function validateSignup(f: Form, planId?: number) {
   const errors: string[] = [];
@@ -85,7 +124,7 @@ function createCompany(f: Form, { mustChange = 0, planId }: { mustChange?: numbe
   const company = inPlatform(() => {
     const plan = signupPlan(planId)!;
     const id = Number(run('INSERT INTO companies(slug,name,plan_id,trial_ends,contact_name,contact_email,contact_phone,created_at) VALUES(?,?,?,?,?,?,?,?)',
-      slug, name, plan.id, T.addDays(T.today(), TRIAL_DAYS), String(f.name).trim(), email, phone, T.stamp()).lastInsertRowid);
+      slug, name, plan.id, isFreePlan(plan.id) ? null : T.addDays(T.today(), TRIAL_DAYS), String(f.name).trim(), email, phone, T.stamp()).lastInsertRowid);
     return get<Company>('SELECT * FROM companies WHERE id=?', id)!;
   });
   try {
@@ -123,7 +162,7 @@ const disabledIn = (d: Pick<PlanDetails, 'disabled_modules'> | undefined) => Str
 
 export interface PlanCard extends Plan {
   tagline: string; original_price: number | null; save: number; off: number; features: string[]; sort_order: number;
-  modules: ModuleKey[]; ticks: string[]; periods: PlanPeriod[];
+  modules: ModuleKey[]; ticks: string[]; periods: PlanPeriod[]; free: boolean;
 }
 
 // Plans as shown to people, in the order chosen by the main administrator. This order does not decide the trial plan.
@@ -136,7 +175,7 @@ function planCards(offeredOnly = false): PlanCard[] {
     const features = String(d?.features || '').split('\n').map((s) => s.trim()).filter(Boolean);
     const original = d?.original_price && d.original_price > p.price_month ? d.original_price : null;
     return {
-      ...p, tagline: d?.tagline || '', original_price: original,
+      ...p, free: isFreePlan(p.id), tagline: d?.tagline || '', original_price: original,
       save: original ? Math.round((original - p.price_month) * 100) / 100 : 0,
       off: original ? Math.round(((original - p.price_month) / original) * 100) : 0,
       periods: periodsOf(p), features, sort_order: d?.sort_order || 0, modules: included.map((m) => m.key),
@@ -149,7 +188,7 @@ function planCards(offeredOnly = false): PlanCard[] {
 function modulesFor(company: Company | null): Modules {
   const out = everything();
   if (!company || state(company) === 'trial') return out;
-  for (const key of disabledIn(detailsOf(company.plan_id))) if (key in out) out[key as ModuleKey] = false;
+  for (const key of disabledIn(detailsOf(effectivePlanId(company)))) if (key in out) out[key as ModuleKey] = false;
   return out;
 }
 const hasModule = (company: Company | null, key: ModuleKey) => modulesFor(company)[key];
@@ -163,5 +202,6 @@ function contacts() {
 
 export {
   TRIAL_DAYS, PERIODS, periodsOf, priceFor, periodMonths, companyById, companyBySlug, planById, plans, payments, state, usable, endsOn,
+  freePlanId, freePlan, isFreePlan, effectivePlanId, planOf, signupPlan, takePlace, overLimit,
   activeStaff, staffLimitError, validateSignup, createCompany, recordPayment, detailsOf, planCards, modulesFor, hasModule, contacts,
 };

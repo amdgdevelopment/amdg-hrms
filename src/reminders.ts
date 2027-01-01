@@ -66,7 +66,8 @@ const tracked = (date: string) => all<Tracked>(
 // Runs inside one company's context. "now" is minutes after midnight. Hours and work days are each person's own.
 function forCompany(date: string, now: number) {
   holidayReminders(date, now);
-  if (!saas.hasModule(tenant.current(), 'attendance')) return; // holidays are calendar notices; the rest is attendance
+  // Holidays are calendar notices; the rest is attendance, which nobody can act on while a Free company is over its limit.
+  if (!saas.hasModule(tenant.current(), 'attendance') || saas.overLimit(tenant.current()!)) return;
   const today = tracked(date);
   const sch = schedule.load(today.map((p) => p.employee_id));
   const mine = (p: Person) => sch(p.employee_id, date);
@@ -114,7 +115,7 @@ async function tick(at: Date = new Date(), until = Infinity) {
   for (const company of [...companies.filter((c) => c.id > after), ...companies.filter((c) => c.id <= after)]) {
     if (Date.now() >= until) { remember(last); return false; }
     last = company.id;
-    if (!['trial', 'active'].includes(saas.state(company, date))) continue;
+    if (!saas.usable(company, date)) continue;
     try { tenant.runAs(company, () => forCompany(date, now)); }
     catch (e) { console.error(`[reminders] company ${company.id}:`, (e as Error).message); }
     await new Promise((next) => setImmediate(next)); // let requests in between companies

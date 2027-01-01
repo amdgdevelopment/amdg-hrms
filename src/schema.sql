@@ -215,6 +215,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at TEXT
 );
 
+-- Retired: the Google Sheet sync was removed. Kept so that no existing data is dropped; nothing adds rows any more.
 CREATE TABLE IF NOT EXISTS sheet_sync_queue (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   attendance_id INTEGER NOT NULL,

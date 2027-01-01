@@ -1,8 +1,8 @@
 <div class="grid g2">
-  <% [['Ending within 30 days', upcoming, 'Nothing ends in the next 30 days.'], ['Expired', expired, 'No company has expired.']].forEach(([heading, list, none]) => { %>
+  <% [['Ending within 30 days', upcoming, 'Nothing ends in the next 30 days.'], ['Trial or subscription ended', expired, 'No trial or subscription has ended.']].forEach(([heading, list, none]) => { %>
   <div class="card flat">
     <div class="card-head"><h2><%= heading %></h2></div>
-    <% if (!list.length) { %><div class="empty"><%= none %></div><% } else { %><div class="tbl-wrap"><table><tr><th>Company</th><th>Plan</th><th>Status</th><th>Ends</th></tr>
+    <% if (!list.length) { %><div class="empty"><%= none %></div><% } else { %><div class="tbl-wrap"><table><tr><th>Company</th><th>Plan</th><th>Status</th><th>End date</th></tr>
       <% list.forEach((c) => { %><tr><td><a href="/platform/companies/<%= c.id %>"><%= c.name %></a></td><td><%= c.plan %></td><td><%= c.state %></td><td><%= T.fmtDate(c.ends) %><% if (c.state !== 'expired' && c.daysLeft !== null) { %> <small>(<%= c.daysLeft %> d)</small><% } %></td></tr><% }) %></table></div><% } %>
   </div>
   <% }) %>

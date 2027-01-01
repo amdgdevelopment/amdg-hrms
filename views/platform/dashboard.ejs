@@ -10,10 +10,11 @@
   <div class="stat warn"><b><%= inr(estimatedMonthly) %></b><span>Estimated monthly (paid-up companies at their plan's price)</span></div>
 </div>
 <h2 class="section">Companies</h2>
-<div class="grid g4">
+<div class="grid g4<%= counts.expired ? ' g5' : '' %>">
   <div class="stat ok"><b><%= counts.active %></b><span>Paying</span></div>
   <div class="stat info"><b><%= counts.trial %></b><span>On trial</span></div>
-  <div class="stat err"><b><%= counts.expired %></b><span>Expired</span></div>
+  <div class="stat"><b><%= counts.free %></b><span>On Free</span></div>
+  <% if (counts.expired) { %><div class="stat err"><b><%= counts.expired %></b><span>Expired</span></div><% } %>
   <div class="stat err"><b><%= counts.suspended %></b><span>Suspended</span></div>
 </div>
 <div class="card flat mt">
@@ -25,7 +26,7 @@
 <div class="grid g2 charts">
   <%- include('../partials/chart', { title: 'Collections by plan', note: fyLabel, kind: 'bars', items: revenueByPlan.map((p) => ({ label: p.label, value: p.amount, text: inr(p.amount) })) }) %>
   <%- include('../partials/chart', { title: 'Companies by plan', note: '', kind: 'bars', items: companiesByPlan.map((p) => ({ label: p.name, value: p.count, text: String(p.count) })) }) %>
-  <%- include('../partials/chart', { title: 'Company status', note: counts.total + ' companies', kind: 'bars', items: [['Paying', counts.active], ['On trial', counts.trial], ['Expired', counts.expired], ['Suspended', counts.suspended]].map(([label, value]) => ({ label, value, text: String(value) })) }) %>
+  <%- include('../partials/chart', { title: 'Company status', note: counts.total + ' companies', kind: 'bars', items: [['Paying', counts.active], ['On trial', counts.trial], ['On Free', counts.free], ['Suspended', counts.suspended]].concat(counts.expired ? [['Expired', counts.expired]] : []).map(([label, value]) => ({ label, value, text: String(value) })) }) %>
   <%- include('../partials/chart', { title: 'New companies per month', note: 'Last 12 months', kind: 'columns', items: signups.map((c) => ({ label: c.label, short: short(c.label), value: c.count, text: String(c.count) })) }) %>
 </div>
 <%- include('../partials/chart', { title: 'Active staff, top 10 companies', note: '', kind: 'bars', items: topStaff.map((c) => ({ label: c.name, value: c.count, text: String(c.count) })) }) %>

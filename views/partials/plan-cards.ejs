@@ -20,6 +20,8 @@
       <div class="plan-cta">
         <% if (!billing) { %>
           <% if (signupOpen) { %><a class="btn amber block" href="/register">Register your company</a><% } %>
+        <% } else if (p.free) { %>
+          <p class="plan-note">No request needed. It applies by itself when a trial or subscription ends. The <%= p.max_staff %> include administrators.</p>
         <% } else if (pending) { %>
           <button type="button" class="btn amber block" disabled><%= pending.plan_id === p.id ? 'Requested' : 'A request is waiting' %></button>
         <% } else { %>

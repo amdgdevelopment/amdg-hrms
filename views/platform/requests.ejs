@@ -10,7 +10,7 @@
   <div class="card">
     <h2><a href="/platform/companies/<%= r.company_id %>"><%= r.company %></a></h2>
     <p><b><%= r.plan %></b> · asked for <%= billed(r.months) %> billing<br>
-      <span class="badge <%= r.state === 'active' ? 'b-ok' : r.state === 'trial' ? 'b-info' : 'b-err' %>"><%= r.state %></span>
+      <span class="badge <%= r.state === 'active' ? 'b-ok' : r.state === 'trial' ? 'b-info' : r.state === 'free' ? '' : 'b-err' %>"><%= r.state %></span>
       <%= r.used %> active staff, plan allows <%= r.max_staff %></p>
     <% if (r.used > r.max_staff) { %><div class="notice">This company has more active staff than the plan allows.</div><% } %>
     <p class="mute">Code <%= r.slug %>. Sent <%= T.fmtStamp(r.created_at) %> by <%= r.requested_by %>.<% if (r.note) { %><br>Note: <%= r.note %><% } %></p>

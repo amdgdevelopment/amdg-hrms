@@ -35,7 +35,7 @@ router.get('/dashboard', (req, res) => {
     fyLabel: finance.fyLabel(fy), fyTotal: finance.totalOf(thisFy), monthTotal: collections[collections.length - 1]!.amount,
     allTime: finance.totalOf(everything), estimatedMonthly: finance.estimatedMonthly(list),
     revenueByPlan: finance.byPlan(thisFy),
-    companiesByPlan: plans.map((p) => ({ id: p.id, name: p.name, count: list.filter((c) => c.plan_id === p.id).length })),
+    companiesByPlan: plans.map((p) => ({ id: p.id, name: p.name, count: list.filter((c) => saas.effectivePlanId(c) === p.id).length })),
     signups: finance.signups(list),
     topStaff: list.map((c) => ({ id: c.id, name: c.name, slug: c.slug, count: saas.activeStaff(c) })).sort((a, b) => b.count - a.count).slice(0, 10),
     ...finance.renewals(list),

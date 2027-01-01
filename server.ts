@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import https from 'https';
 import app from './src/app';
-import * as sheets from './src/sheets';
 import * as qr from './src/qr';
 import * as mailer from './src/mailer';
 import * as reminders from './src/reminders';
@@ -19,7 +18,6 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`  Main admin: http://localhost:${PORT}/platform`);
   if (!mailer.configured()) console.log('  Email is off: set SMTP_USER and SMTP_PASS in .env to send notifications.');
   else if (!mailer.linksEnabled()) console.log('  APP_URL is empty: password reset and email verification links are off.');
-  sheets.start();
   mailer.start();
   reminders.start();
 });

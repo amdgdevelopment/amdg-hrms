@@ -1,5 +1,7 @@
 <%- include('../partials/head') %>
-<% const isSelf = user.employee_id === emp.id; %>
+<% const isSelf = user.employee_id === emp.id;
+// Over the Free plan's limit only viewing and changing an account's status still work (see app.ts).
+const over = !support && subscription && subscription.overLimit; %>
 <div class="card">
   <div class="profile-head">
     <% if (emp.photo) { %><img src="/files/<%= emp.photo %>" alt=""><% } else { %><span class="ph"><%= emp.name.trim()[0].toUpperCase() %></span><% } %>
@@ -9,8 +11,8 @@
       <div><b><%= emp.emp_code %></b> · <%= roleLabel[emp.role] %> · <span class="badge <%= badge(emp.status) %>"><%= emp.status %></span></div>
     </div>
     <div class="row">
-      <% if (isSelfOrAdmin && modules.idcards) { %><a class="btn alt" href="/idcard/<%= emp.id %>">ID card</a><% } %>
-      <% if (user.role === 'admin') { %><a class="btn" href="/staff/<%= emp.id %>/edit">Edit</a><% } %>
+      <% if (isSelfOrAdmin && modules.idcards && !over) { %><a class="btn alt" href="/idcard/<%= emp.id %>">ID card</a><% } %>
+      <% if (user.role === 'admin' && !over) { %><a class="btn" href="/staff/<%= emp.id %>/edit">Edit</a><% } %>
     </div>
   </div>
 </div>
@@ -54,7 +56,7 @@
     <% if (user.role === 'admin') { %>
     <h3 class="mt">Account</h3>
     <div class="row">
-      <form method="post" action="/staff/<%= emp.id %>/reset" data-confirm="Generate a new temporary password for <%= emp.name %>?"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn alt sm" type="submit">Reset password</button></form>
+      <% if (!over) { %><form method="post" action="/staff/<%= emp.id %>/reset" data-confirm="Generate a new temporary password for <%= emp.name %>?"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn alt sm" type="submit">Reset password</button></form><% } %>
       <% if (!isSelf) { %>
         <% ['active','inactive','suspended'].filter((s) => s !== emp.status).forEach((s) => { %>
           <form method="post" action="/staff/<%= emp.id %>/status" data-confirm="Mark this account <%= s %>?"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="status" value="<%= s %>"><button class="btn sm <%= s === 'active' ? 'ok' : 'danger' %>" type="submit"><%= s === 'active' ? 'Reactivate' : s === 'inactive' ? 'Deactivate' : 'Suspend' %></button></form>
@@ -80,7 +82,7 @@
     <dt>Upcoming change</dt><dd>From <b><%= T.fmtDate(sc.upcoming.effective_from) %></b>: <%= hours(sc.upcoming) %>, <%= dayList(sc.upcoming.days) %> (<%= sc.upcoming.custom ? 'Custom' : 'Default' %>)</dd>
     <% } %>
   </dl>
-  <% if (user.role === 'admin') {
+  <% if (user.role === 'admin' && !over) {
     const saved = sc.saved || {};
     const customDays = !!saved.working_days;
     const ticked = customDays ? String(saved.working_days).split(',').map(Number) : sc.defaults.days;
@@ -134,7 +136,7 @@
   <h2 style="padding:1rem 1rem 0">Leave history</h2>
   <% if (!leaves.length) { %><div class="empty">No leave applications.</div><% } else { %><div class="tbl-wrap"><table>
     <tr><th>Type</th><th>Dates</th><th>Days</th><th>Status</th></tr>
-    <% leaves.forEach((l) => { %><tr><td><a href="/leave/<%= l.id %>"><%= l.type_name %></a></td><td><%= T.fmtDate(l.from_date) %><%= l.from_date !== l.to_date ? ' – ' + T.fmtDate(l.to_date) : '' %></td><td><%= l.days %></td><td><span class="badge <%= badge(l.status) %>"><%= statusText(l.status) %></span></td></tr><% }) %>
+    <% leaves.forEach((l) => { %><tr><td><% if (over) { %><%= l.type_name %><% } else { %><a href="/leave/<%= l.id %>"><%= l.type_name %></a><% } %></td><td><%= T.fmtDate(l.from_date) %><%= l.from_date !== l.to_date ? ' – ' + T.fmtDate(l.to_date) : '' %></td><td><%= l.days %></td><td><span class="badge <%= badge(l.status) %>"><%= statusText(l.status) %></span></td></tr><% }) %>
   </table></div><% } %>
 </div>
 <% } %>
@@ -144,7 +146,7 @@
   <h2>Documents</h2>
   <% if (!docs.length) { %><p class="mute">No documents on file.</p><% } %>
   <% docs.forEach((d) => { %><div><a href="/files/<%= d.file %>" target="_blank" rel="noopener"><%= d.title %></a> <small>· <%= T.fmtDate(d.created_at.slice(0,10)) %></small></div><% }) %>
-  <% if (user.role === 'admin') { %>
+  <% if (user.role === 'admin' && !over) { %>
   <form method="post" action="/staff/<%= emp.id %>/docs" enctype="multipart/form-data" class="filters mt">
     <input type="hidden" name="_csrf" value="<%= csrf %>">
     <div class="grow"><label>Title</label><input name="title" placeholder="e.g. Appointment letter"></div>
@@ -154,10 +156,10 @@
   <% } %>
 </div>
 <% } %>
-<% if (user.role === 'admin' && !isSelf) { %>
+<% if (user.role === 'admin' && !isSelf && !over) { %>
 <div class="card" style="border-color:#f3c6c3">
   <h2 style="color:#b3261e">Delete this staff record</h2>
-  <p class="mute">This <b>permanently</b> removes <%= emp.name %> and all their attendance, leave, documents and notifications. It cannot be undone. If they have simply left, use <b>Deactivate</b> above instead, which keeps their history. Rows already sent to the Google Sheet are not removed from the sheet.</p>
+  <p class="mute">This <b>permanently</b> removes <%= emp.name %> and all their attendance, leave, documents and notifications. It cannot be undone. If they have simply left, use <b>Deactivate</b> above instead, which keeps their history.</p>
   <form method="post" action="/staff/<%= emp.id %>/delete" data-confirm="Permanently delete <%= emp.name %> and all their records? This cannot be undone.">
     <input type="hidden" name="_csrf" value="<%= csrf %>">
     <div class="form-grid">

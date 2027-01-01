@@ -2,7 +2,8 @@
 <div class="card narrow">
   <h2><%= title %></h2>
   <p><%= why %></p>
-  <% if (user.role === 'admin') { %><p>Your data is kept. Renew the subscription to restore access for your staff.</p><a class="btn" href="/billing">Subscription details</a>
+  <% if (user.role === 'admin' && locals.overLimit) { %><p>Your data is kept. Deactivate accounts until no more than <%= overLimit.max %> are active (administrators count), or choose a paid plan.</p><a class="btn" href="/staff">Staff</a> <a class="btn alt" href="/billing">Subscription details</a>
+  <% } else if (user.role === 'admin') { %><p>Your data is kept. Renew the subscription to restore access for your staff.</p><a class="btn" href="/billing">Subscription details</a>
   <% } else { %><p>Please contact your company's administrator.</p><% } %>
 </div>
 <%- include('partials/foot') %>

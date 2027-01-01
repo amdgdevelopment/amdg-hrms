@@ -76,23 +76,23 @@ const totalOf = (rows: Entry[]) => ({ count: rows.length, amount: round(rows.red
 // ---- companies
 const companies = () => all<Company>('SELECT * FROM companies ORDER BY lower(name)');
 function statusCounts(list: Company[]) {
-  const out = { total: list.length, trial: 0, active: 0, expired: 0, suspended: 0 };
+  const out = { total: list.length, trial: 0, active: 0, free: 0, expired: 0, suspended: 0 };
   for (const c of list) out[saas.state(c)]++;
   return out;
 }
 const lastMonths = (n = 12) => Array.from({ length: n }, (_, i) => T.addMonths(T.thisMonth(), i - n + 1));
 const signups = (list: Company[]) => lastMonths().map((m) => ({ key: m, label: T.monthLabel(m), count: list.filter((c) => c.created_at?.startsWith(m)).length }));
-// Trials and subscriptions ending within 30 days, and those already over.
+// Trials and subscriptions ending within 30 days, and those already over (most of them now on the free plan).
 function renewals(list: Company[]) {
   const plans = new Map(saas.plans().map((p) => [p.id, p.name]));
   const today = T.today();
   const rows = list.map((c) => {
-    const ends = saas.endsOn(c);
-    return { id: c.id, name: c.name, slug: c.slug, plan: plans.get(c.plan_id) || '', state: saas.state(c), ends, daysLeft: ends ? T.spanDays(today, ends) - 1 : null };
+    const ends = saas.endsOn(c), state = saas.state(c);
+    return { id: c.id, name: c.name, slug: c.slug, plan: plans.get(saas.effectivePlanId(c)) || '', state, ends, daysLeft: ends && state !== 'free' ? T.spanDays(today, ends) - 1 : null };
   }).sort((a, b) => String(a.ends).localeCompare(String(b.ends)));
   return {
     upcoming: rows.filter((r) => (r.state === 'active' || r.state === 'trial') && r.daysLeft !== null && r.daysLeft <= 30),
-    expired: rows.filter((r) => r.state === 'expired'),
+    expired: rows.filter((r) => r.state === 'expired' || (r.state === 'free' && !!r.ends && r.ends < today)),
   };
 }
 // An estimate: the offer price of the plan of every company now paid up.

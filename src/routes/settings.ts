@@ -4,7 +4,6 @@ import { get, all, run, setSetting, allSettings } from '../db';
 import { requireRole } from '../auth';
 import { audit } from '../audit';
 import { flash, one, intParam } from '../util';
-import * as sheets from '../sheets';
 import bcrypt from 'bcryptjs';
 import * as A from '../auth';
 import * as clearData from '../clearData';
@@ -24,7 +23,7 @@ const PERMS: [string, string][] = [
 
 router.get('/settings', admin, (req, res) => {
   res.render('settings/index', {
-    title: 'Settings', s: allSettings(), PERMS, sync: sheets.status(),
+    title: 'Settings', s: allSettings(), PERMS,
     perms: all<RolePermission>('SELECT * FROM role_permissions'),
     departments: all<Lookup & { n: number }>('SELECT d.*, (SELECT COUNT(*) FROM employees e WHERE e.department_id=d.id) n FROM departments d ORDER BY name'),
     designations: all<Lookup & { n: number }>('SELECT g.*, (SELECT COUNT(*) FROM employees e WHERE e.designation_id=g.id) n FROM designations g ORDER BY name'),
@@ -82,28 +81,6 @@ router.post('/settings/permissions', admin, (req, res) => {
   res.redirect('/settings#permissions');
 });
 
-// ---- Google Sheet
-router.post('/settings/sheet', admin, (req, res) => {
-  const b = req.body as Form;
-  const url = String(b.sheets_webhook_url || '').trim();
-  if (url && !/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { flash(req, 'err', 'That does not look like a Google Apps Script web-app URL (it should start with https://script.google.com/).'); return res.redirect('/settings#sheet'); }
-  setSetting('sheets_webhook_url', url);
-  if (String(b.sheets_secret || '').trim()) setSetting('sheets_secret', b.sheets_secret!.trim());
-  audit(req, 'sheet_config', 'settings', null, { configured: !!url });
-  flash(req, 'ok', 'Google Sheet connection saved.');
-  res.redirect('/settings#sheet');
-});
-router.post('/settings/sheet/test', admin, async (req, res) => {
-  try { const r = await sheets.test(); flash(req, 'ok', `Google Sheet: ${r.message || 'connected'}.`); }
-  catch (e) { flash(req, 'err', `Google Sheet test failed: ${(e as Error).message}`); }
-  res.redirect('/settings#sheet');
-});
-router.post('/settings/sheet/flush', admin, async (req, res) => {
-  try { const r = await sheets.flush(); flash(req, 'ok', `${r.sent} record(s) sent to the sheet.`); }
-  catch (e) { flash(req, 'err', (e as Error).message); }
-  res.redirect('/settings#sheet');
-});
-
 // ---- lookup lists
 function addName(table: 'departments' | 'designations', label: string) {
   router.post(`/settings/${table}`, admin, (req, res) => {
@@ -150,14 +127,13 @@ router.post('/settings/leave-types/:id', admin, (req, res) => {
 
 
 // ---- clear test data (password + typed confirmation; always audited)
-router.post('/settings/clear-data', admin, async (req, res) => {
+router.post('/settings/clear-data', admin, (req, res) => {
   const back = '/settings#cleardata';
   if (req.support) { flash(req, 'err', 'Only the company\'s own administrator can clear data.'); return res.redirect(back); }
   const b = req.body as Form & { scope?: string | string[] };
   const scopes = ([] as string[]).concat(b.scope || []).filter((x) => clearData.SCOPES.includes(x));
-  const alsoSheet = b.sheet === '1';
   const key = 'clear-' + req.user!.id;
-  if (!scopes.length && !alsoSheet) { flash(req, 'err', 'Tick at least one thing to clear.'); return res.redirect(back); }
+  if (!scopes.length) { flash(req, 'err', 'Tick at least one thing to clear.'); return res.redirect(back); }
   if (String(b.confirm || '').trim() !== 'CLEAR TEST DATA') { flash(req, 'err', 'Type CLEAR TEST DATA exactly to confirm.'); return res.redirect(back); }
   if (A.tooManyAttempts(req, key)) { flash(req, 'err', 'Too many wrong passwords. Please wait 15 minutes.'); return res.redirect(back); }
   const u = get<User>('SELECT password_hash FROM users WHERE id=?', req.user!.id);
@@ -167,14 +143,9 @@ router.post('/settings/clear-data', admin, async (req, res) => {
   }
   A.clearFailures(req, key);
   const done = clearData.clear(scopes);
-  audit(req, 'data_cleared', 'system', null, { scopes, sheet: alsoSheet, deleted: done }); // written after any audit clearing, so it always remains
-  let sheetNote = '';
-  if (alsoSheet) {
-    try { await sheets.clearSheet(); sheetNote = ' The Google Sheet Attendance tab was cleared.'; }
-    catch (e) { sheetNote = ` The Google Sheet could not be cleared (${(e as Error).message}). If the script is not the latest version, redeploy it or clear the tab by hand.`; }
-  }
+  audit(req, 'data_cleared', 'system', null, { scopes, deleted: done }); // written after any audit clearing, so it always remains
   const parts = Object.entries(done).map(([k, v]) => `${v} ${k}`);
-  flash(req, 'ok', `Cleared: ${parts.length ? parts.join(', ') : 'nothing in the portal'}.${sheetNote}`);
+  flash(req, 'ok', `Cleared: ${parts.length ? parts.join(', ') : 'nothing in the portal'}.`);
   res.redirect(back);
 });
 

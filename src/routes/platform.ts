@@ -240,26 +240,30 @@ router.post('/exit', (req, res) => {
 
 // ---- companies
 function overview(c: Company) {
-  return { ...c, state: saas.state(c), ends: saas.endsOn(c), used: saas.activeStaff(c) };
+  return { ...c, state: saas.state(c), ends: saas.endsOn(c), used: saas.activeStaff(c), effectivePlanId: saas.effectivePlanId(c) };
 }
 router.get('/', (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
   const plans = new Map(saas.plans().map((p) => [p.id, p]));
-  const companies = all<Company>('SELECT * FROM companies ORDER BY id DESC').map((c) => ({ ...overview(c), plan: plans.get(c.plan_id) }));
-  const counts = { total: companies.length, trial: 0, active: 0, expired: 0, suspended: 0 };
+  const companies = all<Company>('SELECT * FROM companies ORDER BY id DESC').map((c) => { const o = overview(c); return { ...o, plan: plans.get(o.effectivePlanId) }; });
+  const counts = { total: companies.length, trial: 0, active: 0, free: 0, expired: 0, suspended: 0 };
   for (const c of companies) counts[c.state]++;
   const rows = q ? companies.filter((c) => `${c.name} ${c.slug} ${c.contact_email || ''}`.toLowerCase().includes(q)) : companies;
   res.render('platform/companies', { title: 'Companies', rows, counts, q });
 });
 
-router.get('/companies/new', (req, res) => res.render('platform/company-new', { title: 'Add company', f: {}, errors: [], plans: saas.plans() }));
+// "defaultPlanId" is the plan a trial starts on, preselected in the form.
+const newCompanyPage = (res: Response, f: Form, errors: string[], status = 200): void => res.status(status).render('platform/company-new', {
+  title: 'Add company', f, errors, plans: saas.plans(), defaultPlanId: saas.signupPlan(undefined)?.id ?? null, freePlanId: saas.freePlanId(),
+});
+router.get('/companies/new', (req, res) => newCompanyPage(res, {}, []));
 router.post('/companies', (req, res) => {
   const b = req.body as Form;
   const password = String(b.password || '').trim() || tempPassword();
   const f: Form = { ...b, password };
   const planId = Number(b.plan_id) || undefined;
   const errors = saas.validateSignup(f, planId);
-  if (errors.length) return res.status(422).render('platform/company-new', { title: 'Add company', f: b, errors, plans: saas.plans() });
+  if (errors.length) return newCompanyPage(res, b, errors, 422);
   const company = saas.createCompany(f, { mustChange: 1, planId });
   audit(req, 'company_create', 'company', company.id, { slug: company.slug });
   tenant.runAs(company, () => mailer.accountEmail({ to: company.contact_email, name: company.contact_name, loginId: company.contact_email, password }));
@@ -272,11 +276,12 @@ router.param('id', (req, res, next, id) => {
   if (!req.target!) return notFound(res);
   next();
 });
+const NO_FREE_PAYMENT = 'The Free plan takes no payments. Choose a paid plan.';
 const back = (req: Request) => `/platform/companies/${req.target!.id}`;
 const admins = (c: Company) => tenant.runAs(c, () => all<User & { name: string; email: string | null; mobile: string | null; emp_code: string }>(`SELECT u.id,u.status,u.last_login,e.name,e.email,e.mobile,e.emp_code FROM users u JOIN employees e ON e.id=u.employee_id WHERE u.role='admin' ORDER BY u.id`));
 
 router.get('/companies/:id', (req, res) => {
-  res.render('platform/company', { title: req.target!.name, c: overview(req.target!), plans: saas.plans().map((p) => ({ ...p, periods: saas.periodsOf(p) })), admins: admins(req.target!), payments: saas.payments(req.target!.id), unverified: verification.unverified(req.target!.id) });
+  res.render('platform/company', { title: req.target!.name, c: overview(req.target!), plans: saas.plans().map((p) => ({ ...p, periods: saas.periodsOf(p), free: saas.isFreePlan(p.id) })), admins: admins(req.target!), payments: saas.payments(req.target!.id), unverified: verification.unverified(req.target!.id) });
 });
 
 router.post('/companies/:id/status', (req, res) => {
@@ -313,6 +318,7 @@ router.post('/companies/:id/payment', (req, res) => {
   const plan = saas.planById(b.plan_id);
   const months = saas.periodMonths(b), amount = Number(b.amount);
   if (!plan || !months || saas.priceFor(plan, months) === null || !String(b.amount ?? '').trim() || !Number.isFinite(amount) || amount < 0 || amount > 1e9) { flash(req, 'err', 'Enter a plan, a billing period it offers and the amount received.'); return res.redirect(back(req)); }
+  if (saas.isFreePlan(plan.id)) { flash(req, 'err', NO_FREE_PAYMENT); return res.redirect(back(req)); }
   const until = saas.recordPayment(req.target!, { planId: plan.id, months, amount, note: String(b.note || '').trim(), by: req.platformAdmin!.email });
   audit(req, 'payment_record', 'company', req.target!.id, { plan: plan.name, months, amount, until });
   flash(req, 'ok', `Payment recorded. Paid until ${T.fmtDate(until)}.`);
@@ -324,17 +330,16 @@ router.post('/companies/:id/admins', (req, res) => {
   const b = req.body as Form;
   const name = String(b.name || '').trim(), email = String(b.email || '').trim();
   if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { flash(req, 'err', 'Enter a name and a valid email address.'); return res.redirect(back(req)); }
-  const full = saas.staffLimitError(req.target!);
-  if (full) { flash(req, 'err', full); return res.redirect(back(req)); }
   const password = tempPassword();
-  const added = tenant.runAs(req.target!, () => {
+  const added = saas.takePlace(req.target!, () => {
     if (get('SELECT 1 FROM employees WHERE lower(email)=lower(?)', email)) return false;
     const empId = createEmployeeWithUser({ name, email, role: 'admin', password, designation: 'Administrator', department: 'Administration' });
     run('UPDATE employees SET track_attendance=0 WHERE id=?', empId);
-    mailer.accountEmail({ to: email, name, loginId: email, password });
     return true;
   });
-  if (!added) { flash(req, 'err', 'Someone in this company already uses that email.'); return res.redirect(back(req)); }
+  if (added.full !== undefined) { flash(req, 'err', added.full); return res.redirect(back(req)); }
+  if (!added.value) { flash(req, 'err', 'Someone in this company already uses that email.'); return res.redirect(back(req)); }
+  tenant.runAs(req.target!, () => mailer.accountEmail({ to: email, name, loginId: email, password }));
   audit(req, 'company_admin_add', 'company', req.target!.id, { email });
   flash(req, 'ok', `Administrator added. Login: ${email} | Temporary password: ${password} (not shown again).`);
   res.redirect(back(req));
@@ -342,19 +347,18 @@ router.post('/companies/:id/admins', (req, res) => {
 
 router.post('/companies/:id/admins/:uid/reset', (req, res) => {
   const password = tempPassword();
-  const who = tenant.runAs(req.target!, (): (Account & { full?: undefined }) | { full: string; name?: undefined; email?: undefined } | null => {
-    const u = get<Account>("SELECT u.id,u.status,e.name,e.email FROM users u JOIN employees e ON e.id=u.employee_id WHERE u.id=? AND u.role='admin'", Number(req.params.uid));
-    if (!u) return null;
-    // A reset reactivates the account, so it must fit the plan like any other reactivation.
-    const full = u.status === 'active' ? null : saas.staffLimitError(req.target!);
-    if (full) return { full };
-    run("UPDATE users SET password_hash=?,must_change=1,status='active' WHERE id=?", bcrypt.hashSync(password, 10), u.id);
-    A.dropSessions(u.id);
-    mailer.accountEmail({ to: u.email, name: u.name, loginId: u.email, password, reset: true });
-    return u;
-  });
+  const who = tenant.runAs(req.target!, () => get<Account>("SELECT u.id,u.status,e.name,e.email FROM users u JOIN employees e ON e.id=u.employee_id WHERE u.id=? AND u.role='admin'", Number(req.params.uid) || 0));
   if (!who) { flash(req, 'err', 'Administrator not found.'); return res.redirect(back(req)); }
-  if (who.full) { flash(req, 'err', who.full); return res.redirect(back(req)); }
+  const hash = bcrypt.hashSync(password, 10);
+  // A reset reactivates the account, so it must fit the plan like any other reactivation.
+  const { full } = saas.takePlace(req.target!,
+    () => run("UPDATE users SET password_hash=?,must_change=1,status='active' WHERE id=?", hash, who.id),
+    () => get<User>('SELECT status FROM users WHERE id=?', who.id)?.status !== 'active');
+  if (full) { flash(req, 'err', full); return res.redirect(back(req)); }
+  tenant.runAs(req.target!, () => {
+    A.dropSessions(who.id);
+    mailer.accountEmail({ to: who.email, name: who.name, loginId: who.email, password, reset: true });
+  });
   audit(req, 'company_admin_reset', 'company', req.target!.id, { email: who.email });
   flash(req, 'ok', `Temporary password for ${who.name}: ${password} (not shown again).`);
   res.redirect(back(req));
@@ -369,12 +373,14 @@ router.post('/companies/:id/admins/:uid/status', (req, res) => {
     if (status === 'inactive' && !get("SELECT 1 FROM users WHERE role='admin' AND status='active' AND id<>?", u.id)) {
       return { error: 'A company needs at least one active administrator. Add or reactivate another one first.' };
     }
-    if (status === 'active' && u.status !== 'active') {
-      const full = saas.staffLimitError(req.target!);
+    const save = () => run('UPDATE users SET status=? WHERE id=?', status, u.id);
+    if (status === 'active') {
+      const { full } = saas.takePlace(req.target!, save, () => get<User>('SELECT status FROM users WHERE id=?', u.id)?.status !== 'active');
       if (full) return { error: full };
+    } else {
+      save();
+      A.dropSessions(u.id); // force sign-out
     }
-    run('UPDATE users SET status=? WHERE id=?', status, u.id);
-    if (status !== 'active') A.dropSessions(u.id); // force sign-out
     return { u };
   });
   if (out.error) { flash(req, 'err', out.error); return res.redirect(back(req)); }
@@ -449,6 +455,7 @@ router.post(['/plans', '/plans/:planId'], (req, res) => {
   if ('error' in card) return done('err', card.error);
   const longer = periodPrices(b, planId);
   if ('error' in longer) return done('err', longer.error);
+  if (planId && saas.isFreePlan(planId) && (f[2] !== 0 || longer.values.some((v) => v !== null))) return done('err', 'The Free plan stays at ₹0 a month, with no quarterly or annual price.');
   const id = tx(() => {
     let saved = planId;
     if (planId) run('UPDATE plans SET name=?,max_staff=?,price_month=?,active=? WHERE id=?', ...f, b.active ? 1 : 0, planId);
@@ -487,6 +494,7 @@ router.post('/requests/:rid/approve', (req, res) => {
   const months = saas.periodMonths(b), amount = Number(b.amount);
   if (!String(b.amount ?? '').trim() || !months || !Number.isFinite(amount) || amount < 0 || amount > 1e9) return done('err', 'Choose monthly, quarterly or annual and enter the amount received.');
   const asked = get<PlanRequest>('SELECT * FROM plan_requests WHERE id=?', id);
+  if (asked && saas.isFreePlan(asked.plan_id)) return done('err', NO_FREE_PAYMENT);
   if (asked && saas.priceFor(saas.planById(asked.plan_id)!, months) === null) return done('err', 'That plan is not sold for this period. Choose another one.');
   const note = String(b.note || '').trim().slice(0, 500);
   // Claiming the request and recording the payment happen together, so it can never be paid twice.

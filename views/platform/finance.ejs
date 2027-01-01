@@ -19,7 +19,7 @@
   <div class="stat ok"><b><%= inr(total.amount) %></b><span>Collected<%= range.from || range.to ? ' in the chosen period' : ', all time' %></span></div>
   <div class="stat"><b><%= total.count %></b><span>Payments</span></div>
   <div class="stat warn"><b><%= inr(estimatedMonthly) %></b><span>Estimated monthly (today, at plan prices)</span></div>
-  <div class="stat info"><b><%= counts.active %></b><span>Paying of <%= counts.total %> companies (<%= counts.trial %> trial, <%= counts.expired %> expired, <%= counts.suspended %> suspended)</span></div>
+  <div class="stat info"><b><%= counts.active %></b><span>Paying of <%= counts.total %> companies (<%= counts.trial %> trial, <%= counts.free %> free, <% if (counts.expired) { %><%= counts.expired %> expired, <% } %><%= counts.suspended %> suspended)</span></div>
 </div>
 <div class="grid g2 mt">
   <% [['period', 'Collections by ' + groupName.toLowerCase(), groupName, byPeriod], ['company', 'Collections by company', 'Company', byCompany], ['plan', 'Collections by plan', 'Plan', byPlan]].forEach(([kind, heading, column, list]) => { %>

@@ -90,7 +90,8 @@ app.use((req, res, next) => {
   if (req.company) {
     const state = saas.state(req.company), ends = saas.endsOn(req.company);
     // "soon": a paid subscription ending within 3 days (a trial always shows its banner).
-    res.locals.subscription = { state, ends, soon: state === 'active' && !!ends && ends <= T.addDays(T.today(), 3) };
+    // "overLimit": { used, max } on a free plan with too many active accounts, else null.
+    res.locals.subscription = { state, ends, soon: state === 'active' && !!ends && ends <= T.addDays(T.today(), 3), overLimit: saas.overLimit(req.company) };
   } else res.locals.subscription = null;
   // The main administrator in support mode has every module.
   res.locals.modules = req.support ? modules.everything() : saas.modulesFor(req.company);
@@ -124,15 +125,23 @@ app.use(authRoutes);
 app.use(recoveryRoutes);
 // Public homepage. Signed-in users fall through to their dashboard.
 app.get('/', (req, res, next) => (req.user ? next() : res.render('home', {
-  title: 'Home', days: saas.TRIAL_DAYS, plans: saas.planCards(true), salesEmail: saas.contacts().email, sales: saas.contacts(),
+  title: 'Home', days: saas.TRIAL_DAYS, freeStaff: saas.freePlan()?.max_staff ?? null, plans: saas.planCards(true), salesEmail: saas.contacts().email, sales: saas.contacts(),
 })));
 app.use(auth.requireLogin);
 
-// Suspended or unpaid companies can sign in and see why, but not use the portal. The main administrator always can.
+// Suspended companies can sign in and see why, but not use the portal. A free company with too many active accounts
+// leaves its administrator only what is needed to get below the limit or to pay. The main administrator always can.
+const BILLING = ['/billing', '/billing/request', '/billing/request/cancel'];
+const freesPlaces = (req: express.Request) => BILLING.includes(req.path)
+  || (req.method === 'GET' && /^\/(staff(\/\d+)?\/?|files\/[^/]+)$/.test(req.path))
+  || (req.method === 'POST' && /^\/staff\/\d+\/status\/?$/.test(req.path));
 app.use((req, res, next) => {
-  if (req.support || saas.usable(req.company!) || ['/billing', '/billing/request', '/billing/request/cancel'].includes(req.path)) return next();
-  const why = saas.state(req.company!) === 'suspended' ? 'This company account is suspended.' : 'The trial or subscription for this company has ended.';
-  res.status(402).render('blocked', { title: 'Subscription needed', why });
+  if (req.support) return next();
+  const usable = saas.usable(req.company!), over = res.locals.subscription.overLimit as ReturnType<typeof saas.overLimit>;
+  if (usable ? !over || (req.user!.role === 'admin' && freesPlaces(req)) : BILLING.includes(req.path)) return next();
+  const why = over ? `This company is on the free plan, which allows ${over.max} active staff, and has ${over.used}.`
+    : saas.state(req.company!) === 'suspended' ? 'This company account is suspended.' : 'The trial or subscription for this company has ended.';
+  res.status(402).render('blocked', { title: over ? 'Too many active staff' : 'Subscription needed', why, overLimit: over });
 });
 // Modules the plan does not include are refused here, by address. Their data is kept.
 app.use((req, res, next) => {

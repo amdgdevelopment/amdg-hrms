@@ -23,8 +23,8 @@ router.get('/billing', admin, (req, res) => {
   const sales = saas.contacts();
   const requests = requestsOf(c.id);
   res.render('billing', {
-    title: 'Subscription', c, state: saas.state(c), ends: saas.endsOn(c), plan: saas.planById(c.plan_id),
-    plans: saas.planCards(true), used: saas.activeStaff(c), payments: saas.payments(c.id),
+    title: 'Subscription', c, state: saas.state(c), ends: saas.endsOn(c), plan: saas.planOf(c), overLimit: saas.overLimit(c),
+    plans: saas.planCards(true), free: saas.freePlan(), used: saas.activeStaff(c), payments: saas.payments(c.id),
     pending: requests.find((r) => r.status === 'pending') || null, requests,
     sales, contact: sales.email || process.env.SMTP_USER || '',
   });
@@ -36,6 +36,7 @@ router.post('/billing/request', admin, (req, res) => {
   const plan = saas.planById(b.plan_id);
   const months = saas.periodMonths({ ...b, months: b.months || '1' }), note = String(b.note || '').trim();
   if (!plan || !plan.active) return refuse('Choose one of the offered plans.');
+  if (saas.isFreePlan(plan.id)) return refuse('The Free plan needs no request: it applies by itself when a trial or subscription ends.');
   if (!months || saas.priceFor(plan, months) === null) return refuse('Choose a billing period that this plan offers.');
   if (note.length > 500) return refuse('The note can be at most 500 characters.');
   const companyId = req.company!.id;

@@ -1,4 +1,5 @@
-// Small progressive enhancements (CSP forbids inline handlers, so everything is wired here).
+// Small progressive enhancements (CSP forbids inline handlers, so everything is wired here). No imports.
+// Animation is separate, in motion.ts.
 (function () {
   var csrf = document.body.getAttribute('data-csrf');
 
@@ -223,16 +224,6 @@
     if (window.ResizeObserver) new ResizeObserver(function () { mark(row); }).observe(row);
     mark(row);
   });
-
-  // Homepage: sections below the fold fade up as they are reached. Without this script they are simply shown.
-  if (window.IntersectionObserver && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    var seen = new IntersectionObserver(function (entries) {
-      entries.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('in'); seen.unobserve(en.target); } });
-    });
-    document.querySelectorAll('.home-sec').forEach(function (sec) {
-      if (sec.getBoundingClientRect().top > window.innerHeight) { sec.classList.add('reveal'); seen.observe(sec); }
-    });
-  }
 
   window.__csrf = csrf;
 })();

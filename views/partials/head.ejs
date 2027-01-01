@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<%# Page head: app.css then the motion layer, motion.css (both from public/css). %>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -7,6 +8,7 @@
 <meta name="application-name" content="<%= platformName %>">
 <title><%= title ? title + ' · ' : '' %><%= org.org_name %></title>
 <link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/motion.css">
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/static/img/favicon-16.png">
@@ -17,6 +19,8 @@
 <a class="skip" href="#content">Skip to content</a>
 <% if (user) {
   const role = user.role;
+  // Over the Free plan's limit (see app.ts): only the links that still open are offered.
+  const over = !support && subscription && subscription.overLimit;
   const has = (k) => typeof modules === 'undefined' || !modules || modules[k];
   let nav = [];
   nav.push(['/', 'Dashboard', 'home']);
@@ -43,11 +47,12 @@
   // Pages of a module the plan leaves out are not offered.
   const needs = { '/scan': 'attendance', '/attendance/my': 'attendance', '/attendance': 'attendance', '/attendance/session': 'attendance', '/corrections': 'attendance', '/leave': 'leave', '/leave/approvals': 'leave', '/announcements': 'announcements', '/reports': 'reports', '/idcard': 'idcards' };
   nav = nav.filter(([href]) => !needs[href] || has(needs[href]));
+  if (over) nav = nav.filter(([href]) => role === 'admin' && (href === '/staff' || href === '/billing'));
   const active = (p) => p === '/' ? path === '/' : (path === p || path.startsWith(p + '/')) && !nav.some(([q]) => q.length > p.length && (path === q || path.startsWith(q + '/')));
 %>
 <div class="shell">
   <aside class="side" id="side">
-    <a class="brand" href="/"><img class="logo-img" src="/static/img/logo-emblem.png" alt="" width="40" height="40"><span><b><%= org.org_name %></b><small><%= org.tagline %></small></span></a>
+    <a class="brand" href="<%= !over ? '/' : role === 'admin' ? '/staff' : '#content' %>"><img class="logo-img" src="/static/img/logo-emblem.png" alt="" width="40" height="40"><span><b><%= org.org_name %></b><small><%= org.tagline %></small></span></a>
     <nav aria-label="Main">
       <% nav.forEach(([href, label]) => { %>
         <a href="<%= href %>" class="<%= active(href) ? 'on' : '' %>"<%- active(href) ? ' aria-current="page"' : '' %>><%= label %></a>
@@ -58,7 +63,7 @@
         <% if (user.photo) { %><img class="avatar" src="/files/<%= user.photo %>" alt=""><% } else { %><span class="avatar ph"><%= user.name.trim()[0].toUpperCase() %></span><% } %>
         <span><b><%= user.name %></b><small><%= roleLabel[user.role] %><%= user.designation ? ' · ' + user.designation : '' %></small></span>
       </div>
-      <a href="/profile">My profile</a>
+      <% if (!over) { %><a href="/profile">My profile</a><% } %>
       <% if (!support) { %><a href="/account/password">Change password</a><% } %>
       <form method="post" action="/logout"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="linklike" type="submit">Sign out</button></form>
     </div>
@@ -68,12 +73,20 @@
     <header class="top">
       <button class="menu-btn" id="menuBtn" aria-label="Menu" aria-controls="side" aria-expanded="false" type="button">☰</button>
       <h1><%= title %></h1>
-      <a class="bell" href="/notifications" title="Notifications" aria-label="Notifications<%= unread ? ', ' + unread + ' unread' : '' %>">🔔<% if (unread) { %><span class="dot"><%= unread > 99 ? '99+' : unread %></span><% } %></a>
+      <% if (!over) { %><a class="bell" href="/notifications" title="Notifications" aria-label="Notifications<%= unread ? ', ' + unread + ' unread' : '' %>">🔔<% if (unread) { %><span class="dot"><%= unread > 99 ? '99+' : unread %></span><% } %></a><% } %>
     </header>
     <main class="content" id="content" tabindex="-1">
       <% if (support) { %><div class="notice row between"><span>Main administrator is managing <b><%= company.name %></b> (<%= company.slug %>).</span>
         <form method="post" action="/platform/exit"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn sm" type="submit">Exit company</button></form></div><% } %>
-      <% if (user.role === 'admin' && subscription && (subscription.state !== 'active' || subscription.soon)) { %><div class="notice"><% if (subscription.soon) { %>Subscription ends on <%= T.fmtDate(subscription.ends) %>. Renew it to keep your staff's access<% } else { %><%= subscription.state === 'trial' ? 'Free trial' : 'Subscription ' + subscription.state %><%= subscription.ends ? (subscription.state === 'trial' ? ' until ' : ' · ended ') + T.fmtDate(subscription.ends) : '' %><% } %>. <a href="/billing">Subscription details</a></div><% } %>
+      <%# Subscription banner, for the administrator. The blocked page, Subscription and the staff list say it themselves. %>
+      <% if (user.role === 'admin' && subscription && !locals.why) { const s = subscription; %>
+        <% if (s.overLimit) { if (path !== '/billing' && path !== '/staff') { %><div class="notice"><b>Too many active accounts for the Free plan:</b> <%= s.overLimit.used %> active, <%= s.overLimit.max %> allowed (administrators included). Only administrators can use the portal until accounts are deactivated or a paid plan is chosen. Nothing has been deleted.<br><a href="/staff">Deactivate accounts</a> · <a href="/billing">Choose a paid plan</a></div><% } %>
+        <% } else if (s.state === 'trial') { %><div class="notice">Free trial until <%= T.fmtDate(s.ends) %>. After that your company moves to the Free plan. <a href="/billing">Subscription details</a></div>
+        <% } else if (s.soon) { %><div class="notice">Subscription ends on <%= T.fmtDate(s.ends) %>. Renew it to keep your paid plan; otherwise your company moves to the Free plan. <a href="/billing">Subscription details</a></div>
+        <% } else if (s.state === 'free') { if (path === '/') { %><div class="notice">Your company is on the Free plan. <a href="/billing">Subscription details</a></div><% } %>
+        <% } else if (s.state !== 'active') { %><div class="notice"><%= s.state === 'suspended' ? 'This company account is suspended.' : 'The subscription has ended.' %> <a href="/billing">Subscription details</a></div>
+        <% } %>
+      <% } %>
       <% if (typeof unverified === 'string' && user.role === 'admin' && path !== '/verify-email') { %><div class="notice row between"><span>Verify your email address <b><%= unverified %></b>. Staff can't be added until it is verified.</span>
         <a class="btn sm" href="/verify-email">Verify email</a></div><% } %>
       <% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>

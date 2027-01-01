@@ -34,7 +34,7 @@ function clear(scopes: string[]) {
       done.staff = ids.length;
     }
     if (want.has('attendance')) {
-      run('DELETE FROM sheet_sync_queue');
+      run('DELETE FROM sheet_sync_queue'); // retired Google Sheet queue: clears rows left from before
       run('DELETE FROM attendance_punches');
       run('DELETE FROM attendance');
       run('DELETE FROM attendance_corrections');

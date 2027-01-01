@@ -19,7 +19,7 @@ function deleteEmployee(id: number) {
     run('DELETE FROM leave_approvals WHERE application_id IN (SELECT id FROM leave_applications WHERE employee_id=?)', id);
     run('DELETE FROM leave_applications WHERE employee_id=?', id);
     run('DELETE FROM leave_balances WHERE employee_id=?', id);
-    run('DELETE FROM sheet_sync_queue WHERE attendance_id IN (SELECT id FROM attendance WHERE employee_id=?)', id);
+    run('DELETE FROM sheet_sync_queue WHERE attendance_id IN (SELECT id FROM attendance WHERE employee_id=?)', id); // retired Google Sheet queue: clears rows left from before
     run('DELETE FROM attendance_punches WHERE employee_id=?', id);
     run('DELETE FROM attendance WHERE employee_id=?', id);
     run('DELETE FROM attendance_corrections WHERE employee_id=?', id);

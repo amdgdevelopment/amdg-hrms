@@ -15,7 +15,6 @@ import { deleteEmployee } from '../staffDelete';
 import * as att from '../attendanceStatus';
 import * as schedule from '../schedule';
 import * as punches from '../punches';
-import * as sheets from '../sheets';
 import T from '../time';
 import type { Request } from 'express';
 import type { SqlParam } from '../driver/types';
@@ -103,7 +102,7 @@ router.post('/staff', requireRole('admin'), safeUpload(photoUpload, 'photo'), (r
   if (errors.length) return res.status(422).render('staff/form', { title: 'Add staff', emp: b, isNew: true, errors, ...formLists() });
   const pw = clean(b.password) || tempPassword();
   if (pw.length < 8) return res.status(422).render('staff/form', { title: 'Add staff', emp: b, isNew: true, errors: ['Password must be at least 8 characters.'], ...formLists() });
-  const id = tx(() => {
+  const added = saas.takePlace(req.company!, () => {
     const now = T.stamp();
     const r = run(
       `INSERT INTO employees(emp_code,name,photo,mobile,email,department_id,designation_id,doj,dob,gender,employment_type,reporting_officer_id,address,emergency_contact,track_attendance,created_at,updated_at)
@@ -117,6 +116,8 @@ router.post('/staff', requireRole('admin'), safeUpload(photoUpload, 'photo'), (r
     ensureBalances(empId, T.thisYear());
     return empId;
   });
+  if (added.full !== undefined) return res.status(422).render('staff/form', { title: 'Add staff', emp: b, isNew: true, errors: [added.full], ...formLists() });
+  const id = added.value;
   audit(req, 'staff_create', 'employee', id, { name: b.name, role: b.role });
   const emailed = mailer.accountEmail({ to: clean(b.email), name: clean(b.name), loginId: clean(b.email), password: pw });
   flash(req, 'ok', `${emailed ? 'The login details were emailed. ' : ''}Staff added. Login: ${clean(b.email) || clean(b.mobile)}  |  Temporary password: ${pw}  (they must change it at first login). Note it down now – it is not shown again.`);
@@ -199,14 +200,13 @@ router.post('/staff/:id/schedule', requireRole('admin'), (req, res) => {
 
   const prev = scheduleRow(id, date);
   const values = (r: Values | undefined) => ({ start_time: r?.start_time || null, end_time: r?.end_time || null, working_days: r?.working_days || null });
-  const attId = tx(() => {
+  tx(() => {
     run(`INSERT INTO employee_schedules(employee_id,effective_from,start_time,end_time,working_days,created_by,created_at) VALUES(?,?,?,?,?,?,?)
          ON CONFLICT(employee_id,effective_from) DO UPDATE SET start_time=excluded.start_time,end_time=excluded.end_time,
            working_days=excluded.working_days,created_by=excluded.created_by,created_at=excluded.created_at`,
       id, date, row.start_time, row.end_time, row.working_days, req.user!.id, T.stamp());
-    return date === T.today() ? punches.refreshFlags(id, date) : null; // past days keep the flags they were recorded with
+    if (date === T.today()) punches.refreshFlags(id, date); // past days keep the flags they were recorded with
   });
-  if (attId) sheets.enqueue(attId);
   audit(req, 'staff_schedule_update', 'employee', id, { effective_from: date, old: values(prev), new: values(row) });
   flash(req, 'ok', `Working hours saved, effective from ${T.fmtDate(date)}.`);
   res.redirect(`/staff/${id}`);
@@ -300,11 +300,11 @@ router.post('/staff/:id/status', requireRole('admin'), (req, res) => {
   if (id === req.user!.employee_id) { flash(req, 'err', 'You cannot change your own account status.'); return res.redirect(`/staff/${id}`); }
   const target = get<User>('SELECT id,status FROM users WHERE employee_id=?', id);
   if (!target) return res.redirect('/staff');
-  if (status === 'active' && target.status !== 'active') {
-    const full = saas.staffLimitError(req.company!);
+  const save = () => run('UPDATE users SET status=? WHERE employee_id=?', status, id);
+  if (status === 'active') {
+    const { full } = saas.takePlace(req.company!, save, () => get<User>('SELECT status FROM users WHERE employee_id=?', id)?.status !== 'active');
     if (full) { flash(req, 'err', full); return res.redirect(`/staff/${id}`); }
-  }
-  run('UPDATE users SET status=? WHERE employee_id=?', status, id);
+  } else save();
   dropSessions(target.id); // force sign-out
   audit(req, 'staff_status', 'employee', id, { status });
   flash(req, 'ok', `Account marked ${status}. History is retained.`);
@@ -344,7 +344,7 @@ router.post('/staff/:id/delete', requireRole('admin'), (req, res) => {
   const { counts, userId } = deleteEmployee(id)!;
   if (userId) dropSessions(userId);
   audit(req, 'staff_delete', 'employee', id, { name: emp.name, emp_code: emp.emp_code, role: emp.role, reason, deleted: counts });
-  flash(req, 'ok', `${emp.name} (${emp.emp_code}) was permanently deleted, with ${counts.attendance} attendance record(s), ${counts.leave} leave application(s) and ${counts.documents} document(s). Rows already sent to the Google Sheet stay there.`);
+  flash(req, 'ok', `${emp.name} (${emp.emp_code}) was permanently deleted, with ${counts.attendance} attendance record(s), ${counts.leave} leave application(s) and ${counts.documents} document(s).`);
   res.redirect('/staff');
 });
 

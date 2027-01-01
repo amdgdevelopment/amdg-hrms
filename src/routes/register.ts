@@ -14,7 +14,7 @@ import type { Flash, Form } from '../types/express';
 const recent = new Map<string | undefined, number[]>(); // sign-ups per address in the last hour
 const LIMIT = 5;
 
-const page = (res: Response, f: Form, errors: string[], status = 200): void => res.status(status).render('register', { title: 'Register your company', f, errors, days: saas.TRIAL_DAYS });
+const page = (res: Response, f: Form, errors: string[], status = 200): void => res.status(status).render('register', { title: 'Register your company', f, errors, days: saas.TRIAL_DAYS, freeStaff: saas.freePlan()?.max_staff ?? null });
 
 router.get('/register', (req, res) => {
   if (req.user) return res.redirect('/');
@@ -35,7 +35,7 @@ router.post('/register', (req, res) => {
   return tenant.runAs(company, () => {
     const user = get<User>("SELECT * FROM users WHERE role='admin' ORDER BY id LIMIT 1");
     const subject = `Welcome to ${company.name}'s HR portal`;
-    const text = `Hello ${company.contact_name},\n\n${company.name} is registered. Your free trial runs for ${saas.TRIAL_DAYS} days.\n\nCompany code: ${company.slug} (your staff need it to sign in)\nLogin: ${company.contact_email}\n\n${mailer.signInLine(company)}\n`;
+    const text = `Hello ${company.contact_name},\n\n${company.name} is registered. Your free trial runs for ${saas.TRIAL_DAYS} days. After that it stays free for up to ${saas.freePlan()!.max_staff} active staff, and you can choose a paid plan at any time.\n\nCompany code: ${company.slug} (your staff need it to sign in)\nLogin: ${company.contact_email}\n\n${mailer.signInLine(company)}\n`;
     // With links available, the address must be verified before staff can be added.
     if (mailer.linksEnabled()) {
       verification.markPending(company.id, company.contact_email!);

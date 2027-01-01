@@ -1,4 +1,15 @@
 <%- include('partials/head') %>
+<%# Public homepage. Styles: app.css and motion.css; scroll effects: client/motion.ts with gsap and Lenis (public/vendor), loaded by partials/foot. %>
+<% const features = [
+  ['Staff records', 'Profiles with a 3:4 photo you crop while uploading, departments, designations and a staff directory.'],
+  ['QR attendance', 'Staff scan a changing QR code on the office screen with their phone to check in and out.'],
+  ['Office location', 'Set the office on a map. A check-in can then be limited to people within your chosen distance of it.'],
+  ['Leave', 'Staff apply online, the director or assistant director approves, and balances update.'],
+  ['Calendar and announcements', 'Publish holidays, events and notices to everyone in the company.'],
+  ['ID cards and reports', 'Digital ID cards, and attendance and leave reports you can export to Excel or PDF.'],
+  ['Email notifications', 'New announcements and approved leave can also be emailed, along with account and sign-in messages.'],
+  ['Audit log', 'A record of who changed what, visible to the company administrator.'],
+]; %>
 <div class="home">
   <header class="home-bar">
     <span class="home-brand"><img src="/static/img/logo-emblem.png" alt="" width="40" height="40"><b><%= platformName %></b></span>
@@ -12,28 +23,33 @@
 
   <section class="home-hero">
     <div>
-      <h1>Run your staff, attendance and leave in one place</h1>
+      <h1><span class="line">Run your staff, </span><span class="line">attendance and leave </span><span class="line"><span class="under">in one place</span></span></h1>
       <p><%= platformName %> is one portal for many companies. Each company has its own administrator, staff and records, kept apart from every other company.</p>
       <p class="home-cta">
-        <% if (signupOpen) { %><a class="btn amber" href="/register">Register your company</a><% } %>
+        <% if (signupOpen) { %><a class="btn amber" href="/register">Register your company<span class="arr" aria-hidden="true">→</span></a><% } %>
         <a class="btn alt" href="/login">Sign in</a>
       </p>
-      <% if (signupOpen) { %><p class="home-note">Free for <%= days %> days.</p><% } %>
+      <% if (signupOpen) { %><p class="home-note"><%= days %>-day free trial<% if (freeStaff) { %>, then free for up to <%= freeStaff %> staff (administrator included)<% } %>.</p><% } %>
     </div>
-    <img class="home-logo" src="/static/img/logo.png" alt="AMDG Group logo" width="260" height="260">
+    <div class="home-art">
+      <span class="glow" aria-hidden="true"></span>
+      <span class="home-frame"><img class="home-logo" src="/static/img/logo.png" alt="AMDG Group logo" width="260" height="260"></span>
+    </div>
+    <div class="home-bits" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <a class="home-cue" href="#features" aria-label="Features"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></a>
   </section>
+
+  <div class="home-marquee" aria-hidden="true">
+    <div class="m-track">
+      <% [1, 2].forEach(() => { %><ul><% features.forEach(([name]) => { %><li><%= name %></li><% }) %></ul><% }) %>
+    </div>
+  </div>
 
   <section class="home-sec" id="features">
     <h2>What you can do</h2>
     <div class="home-grid swipe">
-      <article><h3>Staff records</h3><p>Profiles with a 3:4 photo you crop while uploading, departments, designations and a staff directory.</p></article>
-      <article><h3>QR attendance</h3><p>Staff scan a changing QR code on the office screen with their phone to check in and out.</p></article>
-      <article><h3>Office location</h3><p>Set the office on a map. A check-in can then be limited to people within your chosen distance of it.</p></article>
-      <article><h3>Leave</h3><p>Staff apply online, the director or assistant director approves, and balances update.</p></article>
-      <article><h3>Calendar and announcements</h3><p>Publish holidays, events and notices to everyone in the company.</p></article>
-      <article><h3>ID cards and reports</h3><p>Digital ID cards, and attendance and leave reports you can export to Excel or PDF.</p></article>
-      <article><h3>Email notifications</h3><p>New announcements and approved leave can also be emailed, along with account and sign-in messages.</p></article>
-      <article><h3>Audit log</h3><p>A record of who changed what, visible to the company administrator.</p></article>
+      <% features.forEach(([name, text]) => { %><article><h3><%= name %></h3><p><%= text %></p></article>
+      <% }) %>
     </div>
   </section>
 
@@ -63,4 +79,4 @@
 
   <footer class="home-foot">© <%= T.today().slice(0, 4) %> <%= platformName %></footer>
 </div>
-<%- include('partials/foot') %>
+<%- include('partials/foot', { smooth: true }) %>

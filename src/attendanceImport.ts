@@ -1,11 +1,10 @@
 // Attendance from a CSV or Excel file: checked first, then written all or nothing. Entries are stored like manual ones
-// (late / early flags, one interval a day, audit, Google Sheet), many at a time so that 1000 rows fit in one request.
+// (late / early flags, one interval a day, audit), many at a time so that 1000 rows fit in one request.
 import { all, run as exec, tx, drv } from './db';
 import { auditMany, type AuditEntry } from './audit';
 import * as att from './attendanceStatus';
 import * as schedule from './schedule';
 import * as punches from './punches';
-import * as sheets from './sheets';
 import { dateText, timeText, text, type Record_ } from './sheetFile';
 import T from './time';
 import type { Request } from 'express';
@@ -100,21 +99,17 @@ function write(req: Request, entries: Entry[]) {
       after: { in: e.checkIn, out: e.checkOut, status: e.status }, reason: e.remarks, source: 'import',
     },
   })));
-  return rows.map((r) => r.id);
 }
 
 function run(req: Request, records: Record_[], { write: save, overwrite, filename }: { write: boolean; overwrite: boolean; filename: string }): Outcome {
-  let ids: number[] = [];
-  const out = tx((): Outcome => {
+  return tx((): Outcome => {
     if (save) drv.lockTx();
     const { errors, write: entries, add, update, skip } = check(records, overwrite);
     const done = save && !errors.length;
-    if (done && entries.length) ids = write(req, entries);
+    if (done && entries.length) write(req, entries);
     if (done) auditMany(req, [{ action: 'attendance_import', entity: 'attendance', details: { file: filename.slice(0, 120), added: add, updated: update, skipped: skip } }]);
     return { mode: save ? 'import' : 'check', done, total: records.length, add, update, skip, errors };
   });
-  sheets.enqueueMany(ids); // after the commit: nothing is sent for an import that failed
-  return out;
 }
 
 export { STATUSES, COLUMNS, REQUIRED, MAX_ROWS, run };

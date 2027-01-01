@@ -1,13 +1,20 @@
 <%- include('partials/head') %>
 <% const billed = (n) => ({ 1: 'Monthly', 3: 'Quarterly', 12: 'Annual' })[n] || n + ' months'; %>
+<% const paid = state === 'trial' || state === 'active'; %>
+<% if (overLimit) { %>
+<div class="notice" role="status"><b>Too many active accounts for the Free plan:</b> <%= overLimit.used %> active, <%= overLimit.max %> allowed, administrators included. Nothing has been deleted, but only administrators can use the portal until <%= overLimit.used - overLimit.max %> more are deactivated or you choose a paid plan below.<br><a href="/staff">Deactivate accounts</a></div>
+<% } else if (paid && free && used > free.max_staff) { %>
+<div class="notice">You have <%= used %> active accounts. The Free plan allows <%= free.max_staff %>, administrators included. If the <%= state === 'trial' ? 'trial' : 'paid period' %> ends without a paid plan, only administrators can use the portal until no more than <%= free.max_staff %> are active. Nothing is deleted.</div>
+<% } %>
 <div class="card">
   <h2><%= c.name %></h2>
   <dl class="kv">
     <dt>Company code</dt><dd><b><%= c.slug %></b></dd>
-    <dt>Status</dt><dd><span class="badge <%= state === 'active' ? 'b-ok' : state === 'trial' ? 'b-info' : 'b-err' %>"><%= state %></span></dd>
+    <dt>Status</dt><dd><span class="badge <%= state === 'active' ? 'b-ok' : state === 'trial' ? 'b-info' : state === 'free' ? '' : 'b-err' %>"><%= state %></span></dd>
     <dt>Plan</dt><dd><%= plan.name %></dd>
-    <dt><%= state === 'trial' ? 'Trial ends' : 'Paid until' %></dt><dd><%= T.fmtDate(ends) || '–' %></dd>
-    <dt>Active staff</dt><dd><%= used %> of <%= plan.max_staff %></dd>
+<% if (state === 'free') { %>    <dt>Price</dt><dd>₹0, with no end date</dd>
+<% } else if (ends) { %>    <dt><%= state === 'trial' ? 'Trial ends' : 'Paid until' %></dt><dd><%= T.fmtDate(ends) %></dd>
+<% } %>    <dt>Active accounts</dt><dd><%= used %> of <%= plan.max_staff %></dd>
   </dl>
 </div>
 <% if (pending) { %>

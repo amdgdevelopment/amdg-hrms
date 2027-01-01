@@ -24,8 +24,6 @@ const DEFAULT_SETTINGS = {
   qr_refresh_seconds: '45',
   allowed_ip_prefixes: '',
   approval_mode: 'two_level', // two_level | either
-  sheets_webhook_url: '',
-  sheets_secret: '',
   qr_ttl_grace_seconds: '20',
   min_checkout_minutes: '5', // minimum minutes between two scans by the same person
   location_check: '1', // staff must be near the admin's QR screen to mark attendance
@@ -176,6 +174,30 @@ function initPlatform() {
   });
 }
 initPlatform();
+
+// ---- the Free plan, marked by the "free_plan_id" setting (a price of 0 alone does not make a plan free).
+// Apart from initPlatform, which stops early on an existing install, so those get it too. Plans are never altered.
+const FREE_STAFF = 5;
+function ensureFreePlan() {
+  tenant.platform(() => {
+    const marked = () => get("SELECT 1 FROM settings WHERE key='free_plan_id'");
+    if (marked()) return;
+    tx(() => {
+      drv.lockTx();
+      if (marked()) return;
+      const named = (name: string) => get<{ id: number; price_month: number }>('SELECT id,price_month FROM plans WHERE lower(name)=lower(?)', name);
+      // A plan already called Free is used as it is when it costs nothing; a paid one keeps its name and a new one is made.
+      let name = 'Free', found = named(name);
+      for (let n = 1; found && found.price_month !== 0; n++) {
+        name = n === 1 ? `Free (${FREE_STAFF} staff)` : `Free (${FREE_STAFF} staff) ${n}`;
+        found = named(name);
+      }
+      const id = found?.id ?? Number(run('INSERT INTO plans(name,max_staff,price_month) VALUES(?,?,0)', name, FREE_STAFF).lastInsertRowid);
+      setSetting('free_plan_id', id);
+    });
+  });
+}
+ensureFreePlan();
 
 export {
   drv, get, all, run, tx, IS_PG, PLATFORM_NAME, DEFAULT_SETTINGS, setting, setSetting, allSettings, hasPerm,

@@ -114,7 +114,4 @@ export interface AuditLog {
   id: number; user_id: number | null; action: string; entity: string | null; entity_id: number | null; details: string | null;
   ip: string | null; created_at: string | null;
 }
-export interface SheetQueueEntry {
-  id: number; attendance_id: number; done: number; attempts: number; last_error: string | null; created_at: string | null; synced_at: string | null;
-}
 export interface StoredFile { name: string; mime: string | null; size: number | null; data: Uint8Array; created_at: string | null }

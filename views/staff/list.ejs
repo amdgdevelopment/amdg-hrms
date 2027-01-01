@@ -1,11 +1,13 @@
 <%- include('../partials/head') %>
+<% const over = user.role === 'admin' && subscription && subscription.overLimit; %>
+<% if (over) { %><div class="notice" role="status"><b><%= over.used %> active accounts, the Free plan allows <%= over.max %></b> (administrators included). Open a person and choose Deactivate (<%= over.used - over.max %> more to go), or choose a paid plan. Their records are kept.<br><a href="/staff?status=active">Show active only</a> · <a href="/billing">Choose a paid plan</a></div><% } %>
 <form class="filters" method="get" action="/staff">
   <div class="grow"><label>Search</label><input name="q" value="<%= q %>" placeholder="Name, ID, email or mobile"></div>
   <div><label>Department</label><select name="dept" data-autosubmit><option value="">All</option><% departments.forEach((d) => { %><option value="<%= d.id %>" <%= String(dept) === String(d.id) ? 'selected' : '' %>><%= d.name %></option><% }) %></select></div>
   <div><label>Designation</label><select name="desig" data-autosubmit><option value="">All</option><% designations.forEach((d) => { %><option value="<%= d.id %>" <%= String(desig) === String(d.id) ? 'selected' : '' %>><%= d.name %></option><% }) %></select></div>
   <div><label>Status</label><select name="status" data-autosubmit><option value="">All</option><% ['active','inactive','suspended'].forEach((s) => { %><option <%= status === s ? 'selected' : '' %>><%= s %></option><% }) %></select></div>
   <button class="btn" type="submit">Search</button>
-  <% if (user.role === 'admin') { %><a class="btn amber" href="/staff/new">+ Add staff</a><% } %>
+  <% if (user.role === 'admin' && !over) { %><a class="btn amber" href="/staff/new">+ Add staff</a><% } %>
 </form>
 <div class="card flat"><div class="tbl-wrap"><table class="pin-name">
   <tr><th>ID</th><th>Name</th><th>Designation</th><th>Department</th><th>Role</th><th>Contact</th><th>Status</th></tr>

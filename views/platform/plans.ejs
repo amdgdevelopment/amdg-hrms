@@ -1,20 +1,21 @@
 <%- include('_head') %>
 <h1 class="page-title">Subscription plans</h1>
-<p class="mute">The staff limit counts active accounts, administrators included. Position sets the card order (lowest first); free trials still use the cheapest offered plan. A free trial has every module. <a href="/platform/requests#contact">Edit the sales contact</a>.</p>
+<p class="mute">The staff limit counts active accounts, administrators included. Position sets the card order (lowest first); free trials use the cheapest offered paid plan and have every module. When a trial or paid period ends, the company moves to the Free plan: its price stays at ₹0, and its staff limit and modules can be changed. <a href="/platform/requests#contact">Edit the sales contact</a>.</p>
 <div class="grid g2 plan-edit">
 <% const list = plans.concat([null]);
    list.forEach((p) => { const k = p ? p.id : 'new'; %>
   <form class="card" method="post" action="<%= p ? '/platform/plans/' + p.id : '/platform/plans' %>"<% if (p && p.companies) { %> data-confirm="<%= p.companies %> company(ies) use the <%= p.name %> plan. Save these changes for them?"<% } %>>
     <input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="has_modules" value="1">
     <h2><%= p ? p.name : 'Add a plan' %></h2>
-    <% if (p) { %><p class="mute">Used by <%= p.companies %> company(ies).</p><% } %>
+    <% const lock = p && p.free ? ' readonly' : ''; %>
+    <% if (p && p.free) { %><p class="mute">Applies to every company whose trial or paid period has ended, and to <%= p.companies %> company(ies) assigned to it. The price is locked.</p><% } else if (p) { %><p class="mute">Used by <%= p.companies %> company(ies).</p><% } %>
     <div class="form-grid">
       <div class="field"><label for="name-<%= k %>">Name</label><input id="name-<%= k %>" name="name" value="<%= p ? p.name : '' %>" maxlength="60" required></div>
       <div class="field"><label for="max-<%= k %>">Staff limit</label><input id="max-<%= k %>" type="number" name="max_staff" min="1" value="<%= p ? p.max_staff : '' %>" required></div>
-      <div class="field"><label for="price-<%= k %>">Price per month (₹)</label><input id="price-<%= k %>" type="number" name="price_month" min="0" step="0.01" value="<%= p ? p.price_month : '' %>" required></div>
-      <div class="field"><label for="orig-<%= k %>">Original price (₹, optional)</label><input id="orig-<%= k %>" type="number" name="original_price" min="0" step="0.01" value="<%= p && p.original_price !== null ? p.original_price : '' %>"><div class="hint">Shown struck through when higher than the monthly price.</div></div>
-      <div class="field"><label for="quarter-<%= k %>">Price per quarter (₹, optional)</label><input id="quarter-<%= k %>" type="number" name="price_quarter" min="0" step="0.01" value="<%= p ? p.price_quarter ?? '' : '' %>"><div class="hint">Leave empty if not sold quarterly.</div></div>
-      <div class="field"><label for="year-<%= k %>">Price per year (₹, optional)</label><input id="year-<%= k %>" type="number" name="price_year" min="0" step="0.01" value="<%= p ? p.price_year ?? '' : '' %>"><div class="hint">Leave empty if not sold annually.</div></div>
+      <div class="field"><label for="price-<%= k %>">Price per month (₹)</label><input id="price-<%= k %>" type="number" name="price_month" min="0" step="0.01" value="<%= p ? p.price_month : '' %>" required<%= lock %>></div>
+      <div class="field"><label for="orig-<%= k %>">Original price (₹, optional)</label><input id="orig-<%= k %>" type="number" name="original_price" min="0" step="0.01" value="<%= p && !p.free && p.original_price !== null ? p.original_price : '' %>"<%= lock %>><div class="hint">Shown struck through when higher than the monthly price.</div></div>
+      <div class="field"><label for="quarter-<%= k %>">Price per quarter (₹, optional)</label><input id="quarter-<%= k %>" type="number" name="price_quarter" min="0" step="0.01" value="<%= p ? p.price_quarter ?? '' : '' %>"<%= lock %>><div class="hint">Leave empty if not sold quarterly.</div></div>
+      <div class="field"><label for="year-<%= k %>">Price per year (₹, optional)</label><input id="year-<%= k %>" type="number" name="price_year" min="0" step="0.01" value="<%= p ? p.price_year ?? '' : '' %>"<%= lock %>><div class="hint">Leave empty if not sold annually.</div></div>
       <div class="field full"><label for="tag-<%= k %>">Tagline</label><input id="tag-<%= k %>" name="tagline" value="<%= p ? p.tagline : '' %>" maxlength="120"></div>
       <div class="field full"><label for="feat-<%= k %>">Extra features, one per line</label><textarea id="feat-<%= k %>" name="features" rows="4"><%= p ? p.features.join('\n') : '' %></textarea></div>
       <div class="field"><label for="order-<%= k %>">Position</label><input id="order-<%= k %>" type="number" name="sort_order" min="0" max="999" value="<%= p ? p.sort_order : 0 %>"></div>

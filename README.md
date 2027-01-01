@@ -32,6 +32,7 @@ The address itself (`/`) shows a public homepage that explains the portal and li
 - **Import.** Attendance from CSV or Excel; past payments for the super admin.
 - **Less email.** Only new announcements and approved leave, plus account and security messages.
 - **Sign-ins and billing periods.** Administration sees each person's sign-ins and sign-outs per day; a plan can be sold monthly, quarterly or annually.
+- **Motion.** The home page has smooth scrolling, a header that becomes a floating pill, a moving strip of feature names and feature cards that slide sideways. Signed-in screens only have gentle entrances and button feedback. See "Motion" below.
 
 ## Who does what
 
@@ -68,8 +69,8 @@ only: the portal keeps no expenses or payroll. A recorded payment cannot be edit
 - **Attendance:** show the check-in / check-out QR, see and correct records, review correction requests, export, and
   import from CSV or Excel.
 - **Leave:** see all applications, override a decision, cancel or delete, and approve a Director's leave.
-- **Company:** calendar and holidays, announcements, office timings and location, leave types, permissions, Google
-  Sheet, audit log.
+- **Company:** calendar and holidays, announcements, office timings and location, leave types, permissions, audit
+  log.
 - **Subscription:** see the current plan and payments, and request a plan (also after it expires).
 
 ### Director
@@ -116,7 +117,7 @@ A part of the portal that the company's plan does not include is hidden from eve
 ### A new company
 
 1. The company administrator opens `/register`, chooses a **company code** (e.g. `acme-traders`) and gets a free trial
-   (`TRIAL_DAYS`, default 14).
+   (`TRIAL_DAYS`, default 14). When it ends the company stays on the **Free** plan (up to 5 active staff).
 2. In **Settings**: office timings, working days, leave types, and the office location on the map.
 3. In **Staff**: add people. Choose each photo and drag or zoom it inside the 3:4 frame. New staff get a temporary
    password, by email if email is set up.
@@ -137,21 +138,36 @@ Change the password at first sign-in.
 
 ## Subscriptions
 
-A company is on **trial**, **active** (paid), **expired** or **suspended**. Expired and suspended companies cannot
-use the portal. Each plan limits the number of active staff. Starting plans, editable under *Platform → Plans*:
+A company is on **trial**, **active** (paid), **free** or **suspended**. Suspended companies cannot use the portal.
+Each plan limits the number of active accounts, administrators included. Starting plans, editable under
+*Platform → Plans*:
 
 | Plan | Active staff | Price per month (₹) |
 |---|---|---|
+| Free | 5 | 0 |
 | Starter | 25 | 999 |
 | Business | 100 | 2999 |
 | Enterprise | 1000 | 7999 |
 
+### The Free plan
+
+- A company is **free** when it is on the Free plan, or when its trial and paid dates have passed (companies that had
+  expired before this plan existed included). This is worked out when read: no company record is changed.
+- A trial is of the cheapest offered paid plan. A company the main administrator adds on Free has no trial.
+- The limit applies wherever an account is added or reactivated. It takes no payments or plan requests, and stays at
+  ₹0 with no quarterly or annual price. Its staff limit and modules (all, to start with) can be edited.
+- A free company with more than 5 active accounts loses nothing, but only its administrator can work, and only on the
+  staff list and profiles (to deactivate people), the Subscription page and signing out. Everyone else sees a notice.
+  Full access returns at 5 or fewer, or on payment.
+- The plan is marked by the `free_plan_id` platform setting, not by its price. It is added once at start-up, on new
+  and existing installs. An existing plan named Free is used only if it costs ₹0; otherwise "Free (5 staff)" is made.
+
 A plan's card (tagline, original price, feature lines, position) and the modules it includes are set under
-*Platform → Plans*: QR attendance, leave, announcements, reports/export/import, ID cards, Google Sheet sync and email
-notifications. A free trial has every module; a paid company has its plan's. A module that is off is refused, and its
+*Platform → Plans*: QR attendance, leave, announcements, reports/export/import, ID cards and email
+notifications. A free trial has every module; otherwise the company's plan (Free included) decides. A module that is off is refused, and its
 data is kept. Staff records, calendar, settings, audit log, the subscription page and security emails are always on.
 
-There is no payment gateway. A company administrator asks for a plan on the *Subscription* page (also when expired);
+There is no payment gateway. A company administrator asks for a plan on the *Subscription* page (also when free);
 collect the money yourself, then approve it under *Platform → Plan requests*, which records the payment and extends the
 paid-until date. A payment can also be recorded on the company's page. Past payments can be imported under *Finance*;
 an import changes no company and can be undone.
@@ -278,22 +294,13 @@ everyone; no overnight shifts, backdating or bulk editing; an upcoming change ca
 
 Generated as `<prefix>-0001`. The company administrator can change it on the staff edit form (1-20 letters, numbers,
 `.`, `_`, `-`; unique in the company whatever the letter case). It also signs the person in. After a change, print the
-ID card again. The Google Sheet matches rows by date and ID, so a check-out or resend after a change adds a new row.
+ID card again.
 
-## Connect the Google Sheet
+## Google Sheet sync (removed)
 
-Each company connects its own sheet. The portal database is the main record; each check-in/out is also pushed to your sheet
-(`Attendance` tab, one row per employee per day, check-out updates the same row).
-If Google can't be reached, records wait in a queue and are retried every 2 minutes.
-
-1. Open the sheet → **Extensions → Apps Script**.
-2. Paste all of `google-apps-script/Code.gs`, change `SECRET` to a long random text, save.
-3. **Deploy → New deployment → Web app** · Execute as **Me** · Access **Anyone** → Deploy → authorise → copy the URL.
-4. Portal → **Settings → Google Sheet**: paste the URL and the same secret → Save → **Test connection**.
-5. Existing records can be sent with *Attendance → Resend month*.
-
-"Anyone" access only means the URL is reachable; every request must carry your secret or it is refused.
-Keep the URL and secret private.
+The portal no longer sends anything to Google Sheets. Data already sent stays in the company's own Sheet; the company
+can delete it, together with the Apps Script deployment (*Extensions → Apps Script → Deploy → Manage deployments*).
+Use *Export* for Excel, CSV or PDF files.
 
 ## Move to another database
 
@@ -357,6 +364,21 @@ Uploads are stored in the database and limited to 4 MB. Vercel has no always-run
 - Outside a transaction this is three round trips to Postgres for one query, so keep the portal and the database in
   the same region.
 - The separation is made by the application: all companies share one database login.
+
+## Motion
+
+The motion code is in `client/motion.ts` and `public/css/motion.css`. It uses GSAP with ScrollTrigger, and Lenis, both
+bundled in `public/vendor/` because the security policy blocks outside scripts.
+
+- **Home page:** smooth scrolling, a scroll progress bar, a header that shrinks into a floating pill, a staggered
+  headline, soft glow and drifting shapes, a moving strip of the feature names (pauses on hover or press) and sections
+  that fade up once. On screens at least 900px wide and 560px high, the Features section stays in place while its cards
+  slide sideways.
+- **Signed-in screens:** gentle card entrance, progress bar and button feedback. No smooth scrolling, pinning or tilt.
+- **QR and scan screens:** no new motion.
+- **Reduced motion:** if the device asks for it, smooth scrolling, pinning, the moving strip, shapes and tilt are off.
+
+The moving strip has no keyboard pause button.
 
 ## Not included yet
 

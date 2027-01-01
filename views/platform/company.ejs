@@ -1,10 +1,11 @@
 <%- include('_head') %>
 <% const billed = (n) => ({ 1: 'Monthly', 3: 'Quarterly', 12: 'Annual' })[n] || n + ' months'; %>
+<% const inForce = plans.find((p) => p.id === c.effectivePlanId); %>
 <% const toVerify = typeof unverified === 'object' && unverified && unverified.email; %>
 <div class="card">
   <div class="row between">
     <div><h2 class="mb0"><%= c.name %></h2><div class="mute">Code <b><%= c.slug %></b> · <%= c.contact_name %> · <%= c.contact_email %><%= c.contact_phone ? ' · ' + c.contact_phone : '' %></div>
-      <div><span class="badge <%= c.state === 'active' ? 'b-ok' : c.state === 'trial' ? 'b-info' : 'b-err' %>"><%= c.state %></span><% if (toVerify) { %> <span class="badge b-warn">email not verified</span><% } %> <%= c.used %> active staff<%= c.ends ? ' · ends ' + T.fmtDate(c.ends) : '' %></div></div>
+      <div><span class="badge <%= c.state === 'active' ? 'b-ok' : c.state === 'trial' ? 'b-info' : c.state === 'free' ? '' : 'b-err' %>"><%= c.state %></span><% if (toVerify) { %> <span class="badge b-warn">email not verified</span><% } %> <%= c.used %> active staff<%= !c.ends ? '' : c.ends < T.today() ? ' · ended ' + T.fmtDate(c.ends) : c.state === 'free' ? '' : ' · ends ' + T.fmtDate(c.ends) %></div></div>
     <div class="row">
       <form method="post" action="/platform/companies/<%= c.id %>/support"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn" type="submit">Manage staff</button></form>
       <form method="post" action="/platform/companies/<%= c.id %>/support"><input type="hidden" name="_csrf" value="<%= csrf %>"><input type="hidden" name="to" value="settings"><button class="btn alt" type="submit">Settings &amp; office location</button></form>
@@ -13,11 +14,12 @@
     </div>
   </div>
 </div>
+<% if (c.state === 'free' && inForce && c.used > inForce.max_staff) { %><div class="notice">This company has <%= c.used %> active accounts and the Free plan allows <%= inForce.max_staff %>. Only its administrators can use the portal until it deactivates down to the limit or pays.</div><% } %>
 <div class="grid g2">
   <form class="card" method="post" action="/platform/companies/<%= c.id %>/payment" data-price-form>
     <input type="hidden" name="_csrf" value="<%= csrf %>">
     <h2>Record a payment</h2>
-    <div class="field"><label for="pay-plan">Plan</label><select id="pay-plan" name="plan_id"><% plans.forEach((p) => { %><option value="<%= p.id %>" <%= p.id === c.plan_id ? 'selected' : '' %><% p.periods.forEach((o) => { %> data-<%= o.key %>="<%= o.price %>"<% }) %>><%= p.name %> · <%= p.periods.map((o) => '₹' + o.price + ' ' + o.label.toLowerCase()).join(', ') %></option><% }) %></select></div>
+    <div class="field"><label for="pay-plan">Plan</label><select id="pay-plan" name="plan_id"><% plans.filter((p) => !p.free).forEach((p) => { %><option value="<%= p.id %>" <%= p.id === c.plan_id ? 'selected' : '' %><% p.periods.forEach((o) => { %> data-<%= o.key %>="<%= o.price %>"<% }) %>><%= p.name %> · <%= p.periods.map((o) => '₹' + o.price + ' ' + o.label.toLowerCase()).join(', ') %></option><% }) %></select></div>
     <div class="field"><label for="pay-period">Billing period</label><select id="pay-period" name="period"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option></select></div>
     <div class="field"><label for="pay-amount">Amount received (₹)</label><input id="pay-amount" type="number" name="amount" min="0" step="0.01" required></div>
     <div class="field"><label for="pay-note">Reference / note</label><input id="pay-note" name="note"></div>
@@ -26,6 +28,7 @@
   <form class="card" method="post" action="/platform/companies/<%= c.id %>/subscription">
     <input type="hidden" name="_csrf" value="<%= csrf %>">
     <h2>Change subscription</h2>
+    <% if (inForce && c.effectivePlanId !== c.plan_id) { %><p class="mute">In force now: <b><%= inForce.name %></b>. The plan below applies while the trial or paid period runs.</p><% } %>
     <div class="field"><label for="sub-plan">Plan</label><select id="sub-plan" name="plan_id"><% plans.forEach((p) => { %><option value="<%= p.id %>" <%= p.id === c.plan_id ? 'selected' : '' %>><%= p.name %> (<%= p.max_staff %> staff)</option><% }) %></select></div>
     <div class="field"><label for="sub-trial">Trial ends</label><input id="sub-trial" type="date" name="trial_ends" value="<%= c.trial_ends || '' %>"></div>
     <div class="field"><label for="sub-paid">Paid until</label><input id="sub-paid" type="date" name="paid_until" value="<%= c.paid_until || '' %>"></div>

@@ -85,6 +85,15 @@ class Client {
   for (const f of ['logo.png', 'logo-emblem.png', 'favicon-32.png', 'favicon-16.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png']) { const a = await C().get('/static/img/' + f); ok(a.status === 200 && /png/.test(a.type) && a.buf.slice(1, 4).toString() === 'PNG', `image served: ${f}`); }
   r = await C().get('/static/manifest.webmanifest'); ok(r.status === 200 && JSON.parse(r.t).icons.length === 2 && JSON.parse(r.t).short_name === 'AMDG HR', 'web app manifest is served and valid');
 
+  // ---------- motion layer: own files only, loaded from this server
+  for (const f of ['css/motion.css', 'js/motion.js', 'vendor/gsap/gsap.min.js', 'vendor/gsap/ScrollTrigger.min.js', 'vendor/lenis/lenis.min.js']) { const a = await C().get('/static/' + f); ok(a.status === 200 && a.buf.length > 500, `motion asset served: ${f}`); }
+  r = await C().get('/');
+  ok(['css/motion.css', 'vendor/gsap/gsap.min.js', 'vendor/gsap/ScrollTrigger.min.js', 'vendor/lenis/lenis.min.js', 'js/motion.js'].every((f) => r.t.includes('"/static/' + f + '"')) && !/<script(?![^>]*\bsrc=)/.test(r.t), 'homepage loads the motion files and has no inline script');
+  ok((r.t.match(/<li>Staff records<\/li>/g) || []).length === 2 && /class="home-marquee" aria-hidden="true"/.test(r.t), 'feature name strip is decorative and hidden from screen readers');
+  r = await C().get('/login'); ok(/motion\.css/.test(r.t) && /motion\.js/.test(r.t) && !/gsap|lenis/.test(r.t), 'sign-in page gets the light motion only');
+
+  r = await C().get('/'); ok(/<h3>Free<\/h3>/.test(r.t) && /Up to 5 active staff/.test(r.t), 'homepage lists the Free plan');
+
   // ---------- without email there are no links: reset goes through Administration, sign-up needs no verification
   r = await C().get('/forgot'); ok(r.status === 200 && /contact the <b>Administration/.test(r.t), 'without email, forgot password points to Administration');
   const nomail = C(); await nomail.get('/register');
@@ -126,7 +135,6 @@ class Client {
   const ad = C(); await ad.login('ad@amdghr.local', 'Demo@12345');
   r = await ad.get('/attendance'); ok(r.status === 200 && /2h 30m/.test(r.t), 'attendance dashboard shows 2h 30m');
   r = await kiran.get('/scan'); ok(r.status === 200 && /Total worked/.test(r.t), 'scan page shows status');
-  ok(dbm.get<Cols>('SELECT COUNT(*) c FROM sheet_sync_queue WHERE done=0')!.c > 0, 'sheet sync queue filled (no URL configured here)');
 
   // ---------- leave workflow
   const ravi = C(); await ravi.login('ravi@amdghr.local', 'Demo@12345');
@@ -619,10 +627,8 @@ class Client {
 
     // a change starting today updates today's flags
     dbm.run("INSERT INTO attendance(employee_id,date,check_in,check_out,status,source) VALUES(?,?,'09:00:00','17:00:00','Present','qr')", six, today);
-    const queued = () => dbm.get<Cols>('SELECT COUNT(*) c FROM sheet_sync_queue')!.c;
-    const q0 = queued();
     await admin.post(`/staff/${six}/schedule`, { effective_from: today, start_time: '08:00', end_time: '16:00', days_mode: 'default' });
-    ok(flags(six, today) === '10' && queued() === q0 + 1, 'today: late / early recalculated and the row queued for the sheet');
+    ok(flags(six, today) === '10', 'today: late / early recalculated');
     await admin.post(`/staff/${six}/schedule`, { effective_from: today, start_time: '10:00', end_time: '18:00', days_mode: 'default' });
     ok(flags(six, today) === '01', 'today: flags recalculated again after another change');
     const log = JSON.parse(dbm.get<{ details: string }>("SELECT details FROM audit_logs WHERE action='staff_schedule_update' AND entity_id=? ORDER BY id DESC LIMIT 1", six)!.details) as { effective_from: string; old: { start_time: string }; new: { start_time: string } };

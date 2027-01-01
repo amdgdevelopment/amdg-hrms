@@ -6,7 +6,6 @@ export const MODULES = [
   { key: 'announcements', label: 'Announcements' },
   { key: 'reports', label: 'Reports, export and import' },
   { key: 'idcards', label: 'Digital ID cards' },
-  { key: 'sheets', label: 'Google Sheet sync' },
   { key: 'email', label: 'Email notifications' },
 ] as const;
 export type ModuleKey = (typeof MODULES)[number]['key'];
@@ -16,7 +15,6 @@ export type Modules = Record<ModuleKey, boolean>;
 const RULES: [RegExp, ModuleKey[]][] = [
   [/^\/(a|scan|corrections|location|locations)(\/|$)/, ['attendance']],
   [/^\/attendance\/(export|import)(\/|$)/, ['attendance', 'reports']],
-  [/^\/attendance\/sheet(\/|$)/, ['attendance', 'sheets']],
   [/^\/attendance(\/|$)/, ['attendance']],
   [/^\/reports\/(register|daily|exceptions|yearly)(\/|$)/, ['reports', 'attendance']],
   [/^\/reports\/(leavebalance|leaveregister)(\/|$)/, ['reports', 'leave']],
@@ -24,7 +22,6 @@ const RULES: [RegExp, ModuleKey[]][] = [
   [/^\/leave(\/|$)/, ['leave']],
   [/^\/announcements(\/|$)/, ['announcements']],
   [/^\/idcard(-pdf)?(\/|$)/, ['idcards']],
-  [/^\/settings\/sheet(\/|$)/, ['sheets']],
   [/^\/settings\/leave-types(\/|$)/, ['leave']],
 ];
 
