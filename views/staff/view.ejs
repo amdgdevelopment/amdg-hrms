@@ -27,6 +27,7 @@ const over = !support && subscription && subscription.overLimit; %>
       <dt>Date of joining</dt><dd><%= T.fmtDate(emp.doj) || '–' %></dd>
       <% if (isSelfOrAdmin) { %>
       <dt>Date of birth</dt><dd><%= T.fmtDate(emp.dob) || '–' %></dd>
+      <dt>Blood group</dt><dd><%= emp.blood_group || '–' %></dd>
       <dt>Emergency contact</dt><dd><%= emp.emergency_contact || '–' %></dd>
       <dt>Address</dt><dd><%= emp.address || '–' %></dd>
       <% } %>
@@ -157,8 +158,8 @@ const over = !support && subscription && subscription.overLimit; %>
 </div>
 <% } %>
 <% if (user.role === 'admin' && !isSelf && !over) { %>
-<div class="card" style="border-color:#f3c6c3">
-  <h2 style="color:#b3261e">Delete this staff record</h2>
+<div class="card card-danger">
+  <h2 class="text-err">Delete this staff record</h2>
   <p class="mute">This <b>permanently</b> removes <%= emp.name %> and all their attendance, leave, documents and notifications. It cannot be undone. If they have simply left, use <b>Deactivate</b> above instead, which keeps their history.</p>
   <form method="post" action="/staff/<%= emp.id %>/delete" data-confirm="Permanently delete <%= emp.name %> and all their records? This cannot be undone.">
     <input type="hidden" name="_csrf" value="<%= csrf %>">

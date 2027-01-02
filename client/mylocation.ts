@@ -25,7 +25,7 @@
     if (j.required) text += j.inside ? ' · inside the allowed area (' + j.radius + ' m) ✓' : ' · outside the allowed area (' + j.radius + ' m)';
     else text += ' · location check is off in Settings';
     el.textContent = text;
-    el.style.color = j.required ? (j.inside ? '#1b7f4b' : '#b3261e') : '';
+    el.className = j.required ? (j.inside ? 'text-ok' : 'text-err') : '';
   }
 
   function onPos(p: GeolocationPosition) {

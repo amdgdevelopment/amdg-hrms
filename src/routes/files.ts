@@ -3,7 +3,7 @@ import { Router } from 'express';
 const router = Router();
 import path from 'path';
 import fs from 'fs';
-import { get } from '../db';
+import { get, setting } from '../db';
 import { UPLOAD_DIR, MIME } from '../util';
 import type { Employee, StoredFile } from '../types/rows';
 
@@ -12,6 +12,7 @@ router.get('/files/:name', (req, res) => {
   const u = req.user!;
   let ok = false;
   if (get('SELECT 1 FROM employees WHERE photo=?', name)) ok = true; // photos: any signed-in user (directory / ID cards)
+  if (name === setting('logo')) ok = true; // the company logo: any signed-in user of this company
   const leave = get<{ employee_id: number }>('SELECT employee_id FROM leave_applications WHERE attachment=?', name);
   if (leave) ok = u.role !== 'staff' ? true : leave.employee_id === u.employee_id;
   const doc = get<{ employee_id: number }>('SELECT employee_id FROM employee_documents WHERE file=?', name);

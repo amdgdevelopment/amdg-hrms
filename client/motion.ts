@@ -1,4 +1,4 @@
-// Motion layer for the homepage, sign-in pages and signed-in screens. Styles are in public/css/motion.css.
+// Motion layer for the homepage, sign-in pages and signed-in screens (entrances are CSS only). Styles are in public/css/motion.css.
 // No imports: gsap, ScrollTrigger and Lenis are page globals from public/vendor (loaded on the homepage only);
 // their types are declared in client/globals.d.ts. Without this script every page is fully shown and usable.
 (function () {
@@ -31,22 +31,92 @@
   }
 
   // A sent form marks its button as busy. The button is not disabled, so its name and value are still sent.
+  // Sign-in and other guest cards (.auth) also refuse a second send. A form the browser finds invalid fires no submit.
   function busyButtons() {
     var clear = function () {
       document.querySelectorAll('.btn.is-loading').forEach(function (b) { b.classList.remove('is-loading'); b.removeAttribute('aria-busy'); });
+      document.querySelectorAll('form[data-sent]').forEach(function (f) { f.removeAttribute('data-sent'); });
     };
     listen<SubmitEvent>(document, 'submit', function (e) {
       var form = e.target as HTMLFormElement, button = e.submitter;
+      var once = !!form.closest('.auth');
+      if (once && form.hasAttribute('data-sent')) { e.preventDefault(); return; } // however it was sent again
       // GET forms include downloads, which never leave the page
       if (!button || !button.classList.contains('btn') || form.method === 'get' || form.target === '_blank') return;
+      if (once) form.setAttribute('data-sent', '');
       setTimeout(function () {
-        if (e.defaultPrevented) return; // a confirmation was declined
+        if (e.defaultPrevented) { form.removeAttribute('data-sent'); return; } // a confirmation was declined
         button!.classList.add('is-loading');
         button!.setAttribute('aria-busy', 'true');
         setTimeout(clear, 10000);
       });
     });
     cleanups.push(clear);
+  }
+
+  // While the next page loads: a thin bar along the top, and the logo as well after half a second. Not for downloads,
+  // new tabs, other sites, jumps within the page or declined confirmations. The QR and scan screens stay still.
+  function pageLoader() {
+    if (document.querySelector('.stage, .scan')) return;
+    var logo = new Image();
+    logo.src = '/static/img/logo-emblem.png'; // fetched now, so it is ready when wanted
+    var shown: HTMLElement[] = [], later = 0, giveUp = 0;
+    var done = function () {
+      clearTimeout(later);
+      clearTimeout(giveUp);
+      shown.splice(0).forEach(function (el) { el.remove(); });
+    };
+    var add = function (cls: string, inner?: Node) {
+      var el = document.createElement('div');
+      el.className = cls;
+      el.setAttribute('aria-hidden', 'true');
+      if (inner) el.appendChild(inner);
+      document.body.appendChild(el);
+      shown.push(el);
+    };
+    var go = function () {
+      done();
+      add('load-bar');
+      later = setTimeout(function () { add('load-mark', logo); }, 500);
+      giveUp = setTimeout(done, 15000); // the load was stopped, or the reply was not a page
+    };
+    // downloads stay on this page: export and template links, uploaded files, the ID card PDF
+    var isFile = function (url: URL) {
+      var format = url.searchParams.get('format');
+      return format === 'xlsx' || format === 'csv' || format === 'pdf' ||
+        /\/(export|template)$|^\/(files|idcard-pdf)\/|\.(pdf|xlsx|csv)$/.test(url.pathname);
+    };
+    var leaves = function (url: URL) { return url.origin === location.origin && !isFile(url); };
+
+    listen<MouseEvent>(window, 'click', function (e) {
+      if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      var a = (e.target as Element).closest<HTMLAnchorElement>('a[href]');
+      if (!a || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
+      var url = new URL(a.href);
+      if (url.hash && url.pathname === location.pathname && url.search === location.search) return;
+      if (leaves(url)) go();
+    });
+    listen<SubmitEvent>(document, 'submit', function (e) {
+      var form = e.target as HTMLFormElement, button = e.submitter as HTMLButtonElement | null;
+      var attr = function (name: string) { return (button && button.getAttribute('form' + name)) || form.getAttribute(name) || ''; };
+      var target = attr('target'), method = attr('method').toLowerCase();
+      if ((target && target !== '_self') || method === 'dialog') return;
+      var url = new URL(attr('action') || location.href, location.href);
+      if (method !== 'post') { // the fields become the address
+        url.search = '';
+        var format = button && button.name === 'format' ? button : form.querySelector<HTMLSelectElement>('[name="format"]:not(button)');
+        if (format) url.searchParams.set('format', format.value);
+      }
+      if (!leaves(url)) return;
+      setTimeout(function () { if (!e.defaultPrevented) go(); }); // after any confirmation
+    });
+    // filters that send themselves (app.ts) raise no submit event
+    listen(document, 'change', function (e) {
+      var el = e.target as HTMLInputElement;
+      if (el.hasAttribute('data-autosubmit') && el.form && el.form.method === 'get') go();
+    });
+    listen<KeyboardEvent>(window, 'keydown', function (e) { if (e.key === 'Escape') done(); });
+    cleanups.push(done);
   }
 
   // Homepage header: floating once it sticks. Where the menu wraps under the name, only the menu row stays.
@@ -178,6 +248,7 @@
   function start() {
     if (hasProgress) progress();
     busyButtons();
+    pageLoader();
     if (home) { header(home); scrolling(home); }
   }
   function stop() { cleanups.splice(0).reverse().forEach(function (f) { f(); }); }

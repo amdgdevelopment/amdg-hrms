@@ -20,7 +20,7 @@ async function load() {
     const altNames = [...hosts.map((value) => ({ type: 2 as const, value })), ...ips.map((ip) => ({ type: 7 as const, ip })), { type: 7 as const, ip: '127.0.0.1' }];
     // selfsigned 5 has no "days" option (the certificate lasts its default year); passed through as before.
     const options = { days: 825, keySize: 2048, algorithm: 'sha256' as const, extensions: [{ name: 'subjectAltName' as const, altNames }] };
-    const pems = await selfsigned.generate([{ name: 'commonName', value: 'AMDG HR' }], options);
+    const pems = await selfsigned.generate([{ name: 'commonName', value: 'AMDG HRMS' }], options);
     fs.writeFileSync(f.key, pems.private);
     fs.writeFileSync(f.cert, pems.cert);
     fs.writeFileSync(f.meta, want);

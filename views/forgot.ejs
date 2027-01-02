@@ -12,10 +12,10 @@
     <p class="mute">No email? Check your spam folder. If your account has no email address, ask Administration to reset your password.</p>
     <% } else { %>
     <p class="sub">We will email you a link to choose a new one.</p>
-    <form method="post" action="/forgot">
+    <form class="float" method="post" action="/forgot">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
-      <div class="field"><label for="company">Company code</label><input id="company" name="company" value="<%= code %>" required autocapitalize="none" spellcheck="false" <%= code ? '' : 'autofocus' %>></div>
-      <div class="field"><label for="identifier">Email, mobile or Employee ID</label><input id="identifier" name="identifier" required autocomplete="username" aria-describedby="no-email" <%= code ? 'autofocus' : '' %>>
+      <div class="field"><label for="company">Company code</label><input placeholder=" " id="company" name="company" value="<%= code %>" required autocapitalize="none" spellcheck="false" <%= code ? '' : 'autofocus' %>></div>
+      <div class="field"><label for="identifier">Email, mobile or Employee ID</label><input placeholder=" " id="identifier" name="identifier" required autocomplete="username" aria-describedby="no-email" <%= code ? 'autofocus' : '' %>>
         <div class="hint" id="no-email">No email address on your account? Ask Administration to reset your password.</div></div>
       <button class="btn block" type="submit">Send reset link</button>
     </form>

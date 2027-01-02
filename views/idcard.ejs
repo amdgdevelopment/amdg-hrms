@@ -1,17 +1,50 @@
 <%- include('partials/head') %>
-<div class="idc">
-  <div class="hd"><img class="logo-img" src="/static/img/logo-emblem.png" alt="" width="40" height="40"><span><b><%= org.org_name %></b><small>STAFF IDENTITY CARD</small></span></div>
-  <% if (e.photo) { %><img class="ph" src="/files/<%= e.photo %>" alt="Photo"><% } else { %><div class="ph" style="display:grid;place-items:center;font-size:3rem;color:#9fb0c3"><%= e.name.trim()[0].toUpperCase() %></div><% } %>
-  <div class="nm"><%= e.name %></div>
-  <div><%= e.designation || '' %></div>
-  <div class="mute"><%= e.department || '' %></div>
-  <div style="margin-top:.4rem"><b>ID: <%= e.emp_code %></b></div>
-  <div class="mute">Joined: <%= T.fmtDate(e.doj) %></div>
-  <img class="qrimg" src="<%= qr %>" alt="Staff identification QR">
-  <div class="st <%= e.status === 'active' ? '' : 'off' %>"><%= e.status.toUpperCase() %></div>
+<%# The card as it prints: front and back at CR80 proportions. Both stay light in the dark theme (app.css). %>
+<div class="idc-pair">
+  <section class="idc" aria-label="ID card, front">
+    <div class="idc-head">
+      <span class="idc-logo"><img src="<%= locals.logo || '/static/img/logo-emblem.png' %>" alt="" width="40" height="40"></span>
+      <span class="idc-org"><b><%= org.org_name %></b><small>STAFF IDENTITY CARD</small></span>
+    </div>
+    <div class="idc-body idc-front">
+      <% if (e.photo) { %><img class="ph" src="/files/<%= e.photo %>" alt="Photo of <%= e.name %>"><% } else { %><div class="ph" aria-hidden="true"><%= e.name.trim()[0].toUpperCase() %></div><% } %>
+      <div class="idc-name"><%= e.name %></div>
+      <div class="idc-role"><%= e.designation || '' %></div>
+      <div class="idc-dept"><%= e.department || '' %></div>
+      <div class="idc-ids">
+        <span><small>Employee ID</small><b><%= e.emp_code %></b></span>
+        <span><small>Joined</small><b><%= T.fmtDate(e.doj) || '–' %></b></span>
+      </div>
+      <img class="qrimg" src="<%= qr %>" alt="QR code that opens this card's details">
+    </div>
+    <div class="st <%= e.status === 'active' ? '' : 'off' %>"><%= e.status.toUpperCase() %></div>
+  </section>
+
+  <section class="idc" aria-label="ID card, back">
+    <div class="idc-head">
+      <span class="idc-org"><b><%= org.org_name %></b><small>HOLDER'S DETAILS</small></span>
+    </div>
+    <div class="idc-body idc-back">
+      <dl class="idc-info">
+        <div class="idc-blood"><dt>Blood group</dt><dd><%= e.blood_group || '–' %></dd></div>
+        <div><dt>Mobile</dt><dd><%= e.mobile || '–' %></dd></div>
+        <div><dt>Date of birth</dt><dd><%= T.fmtDate(e.dob) || '–' %></dd></div>
+        <div class="wide"><dt>Address</dt><dd class="clamp3"><%= e.address || '–' %></dd></div>
+        <div class="wide"><dt>Emergency contact</dt><dd class="clamp2"><%= e.emergency_contact || '–' %></dd></div>
+      </dl>
+      <% if (locals.contact) { %><div class="idc-return">
+        <small>If found, please return to</small>
+        <b class="clamp2"><%= locals.contact.name %></b>
+        <% if (locals.contact.address) { %><span class="clamp3"><%= locals.contact.address %></span><% } %>
+        <% if (locals.contact.phone) { %><span>Phone: <%= locals.contact.phone %></span><% } %>
+      </div><% } %>
+      <div class="idc-sign">Authorised signature</div>
+    </div>
+  </section>
 </div>
-<div class="row" style="justify-content:center;margin-top:1rem">
+<div class="row idc-actions">
   <a class="btn" href="/idcard-pdf/<%= e.id %>">Download PDF</a>
+  <button class="btn alt" type="button" data-print hidden>Print card</button>
 </div>
-<p class="center mute" style="max-width:420px;margin:1rem auto 0">This card's QR only identifies the employee. It cannot be used to mark attendance.</p>
+<p class="center mute idc-note">Anyone who scans this card's QR sees the photo, name, designation, company, status, blood group and emergency contact. The holder and Administration also see address, mobile and date of birth after signing in. It cannot be used to mark attendance.</p>
 <%- include('partials/foot') %>

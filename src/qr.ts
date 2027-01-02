@@ -25,7 +25,7 @@ function lanAddresses() {
   // Prefer typical private LAN ranges
   return out.sort((a, b) => (/^(192\.168|10\.)/.test(b) ? 1 : 0) - (/^(192\.168|10\.)/.test(a) ? 1 : 0));
 }
-function baseUrl(req: Request) {
+function baseUrl(req: Request, needsHttps?: boolean) {
   if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/+$/, '');
   const port = process.env.PORT || 3000;
   const securePort = req.app && req.app.locals ? req.app.locals.httpsPort : 0;
@@ -34,7 +34,7 @@ function baseUrl(req: Request) {
   // With the location check on, phones need HTTPS (browsers only share location on secure pages).
   if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1') {
     const ip = lanAddresses()[0];
-    if (ip) return locationRequired() && securePort ? `https://${ip}:${securePort}` : `http://${ip}:${port}`;
+    if (ip) return (needsHttps ?? locationRequired()) && securePort ? `https://${ip}:${securePort}` : `http://${ip}:${port}`;
   }
   return `${req.protocol}://${req.headers.host}`;
 }

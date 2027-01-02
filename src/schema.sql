@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS employees (
   reporting_officer_id INTEGER REFERENCES employees(id),
   address              TEXT,
   emergency_contact    TEXT,
+  blood_group          TEXT, -- added later: see ADDED_COLUMNS in driver/index.ts
   track_attendance     INTEGER NOT NULL DEFAULT 1,
   created_at           TEXT,
   updated_at           TEXT

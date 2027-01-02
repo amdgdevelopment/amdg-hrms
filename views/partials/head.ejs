@@ -4,11 +4,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#17324D">
+<% if (typeof noindex !== 'undefined') { %><meta name="robots" content="noindex, nofollow">
+<% } %><meta name="theme-color" content="#17324D">
 <meta name="application-name" content="<%= platformName %>">
 <title><%= title ? title + ' · ' : '' %><%= org.org_name %></title>
 <link rel="stylesheet" href="/static/css/app.css">
 <link rel="stylesheet" href="/static/css/motion.css">
+<%# theme.js (client/theme.ts) is not deferred, so the theme is set before the page is painted. %>
+<script src="/static/js/theme.js"></script>
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/static/img/favicon-16.png">
@@ -73,6 +76,7 @@
     <header class="top">
       <button class="menu-btn" id="menuBtn" aria-label="Menu" aria-controls="side" aria-expanded="false" type="button">☰</button>
       <h1><%= title %></h1>
+      <%- include('theme-toggle') %>
       <% if (!over) { %><a class="bell" href="/notifications" title="Notifications" aria-label="Notifications<%= unread ? ', ' + unread + ' unread' : '' %>">🔔<% if (unread) { %><span class="dot"><%= unread > 99 ? '99+' : unread %></span><% } %></a><% } %>
     </header>
     <main class="content" id="content" tabindex="-1">
@@ -92,4 +96,5 @@
       <% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>
 <% } else { %>
 <main class="guest-wrap" id="content" tabindex="-1">
+<% if (typeof themeInBar === 'undefined') { %><%- include('theme-toggle') %><% } %>
 <% } %>

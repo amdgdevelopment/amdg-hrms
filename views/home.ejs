@@ -1,4 +1,4 @@
-<%- include('partials/head') %>
+<%- include('partials/head', { themeInBar: true }) %>
 <%# Public homepage. Styles: app.css and motion.css; scroll effects: client/motion.ts with gsap and Lenis (public/vendor), loaded by partials/foot. %>
 <% const features = [
   ['Staff records', 'Profiles with a 3:4 photo you crop while uploading, departments, designations and a staff directory.'],
@@ -17,6 +17,7 @@
       <a href="#features">Features</a>
       <a href="#start">Getting started</a>
       <a href="#plans">Plans</a>
+      <%- include('partials/theme-toggle') %>
       <a class="btn amber" href="/login">Sign in</a>
     </nav>
   </header>
@@ -77,6 +78,6 @@
     <%- include('partials/plan-cards', { mode: 'home' }) %>
   </section>
 
-  <footer class="home-foot">© <%= T.today().slice(0, 4) %> <%= platformName %></footer>
+  <footer class="home-foot">© <%= T.today().slice(0, 4) %> <%= platformName %><%- include('partials/credit') %></footer>
 </div>
 <%- include('partials/foot', { smooth: true }) %>

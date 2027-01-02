@@ -2,7 +2,7 @@
 <div class="card scan" id="scanCard" data-secure-url="<%= secureUrl || '' %>">
   <h2>Mark attendance</h2>
   <p class="mute">Scan the QR code shown on the office screen to <b>check in</b> or <b>check out</b>.</p>
-  <div class="card" style="background:#f6f9fc;text-align:left">
+  <div class="card sunk" style="text-align:left">
     Today: <b><%= isIn ? 'Checked IN' : (list.length ? 'Checked OUT' : 'Not checked in') %></b>
     <% if (list.length) { %> · Total worked <b><%= T.fmtDur(today.total_minutes) %></b><% } %><br>
     <% list.forEach((p) => { %><small><%= p.in_time ? T.fmtTime(p.in_time) : '?' %> → <%= p.out_time ? T.fmtTime(p.out_time) : 'now' %></small><br><% }) %>

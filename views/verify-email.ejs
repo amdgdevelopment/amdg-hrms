@@ -30,12 +30,12 @@
         <button class="btn alt" type="submit">Send again</button>
       </form>
     </div>
-    <form class="auth-alt" method="post" action="/verify-email/change">
+    <form class="float auth-alt" method="post" action="/verify-email/change">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
       <h2>Wrong address?</h2>
       <p class="mute">You will sign in with the new address from then on.</p>
-      <div class="field"><label for="email">New email address</label><input id="email" type="email" name="email" required autocomplete="email"></div>
-      <div class="field"><label for="password">Your password</label><input id="password" type="password" name="password" required autocomplete="current-password"></div>
+      <div class="field"><label for="email">New email address</label><input placeholder=" " id="email" type="email" name="email" required autocomplete="email"></div>
+      <div class="field"><label for="password">Your password</label><input placeholder=" " id="password" type="password" name="password" required autocomplete="current-password"></div>
       <button class="btn" type="submit">Change address</button>
     </form>
     <% } %>

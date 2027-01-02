@@ -24,6 +24,19 @@ function pickDriver(): Pick {
 }
 
 const readSql = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+// Columns added to a company table after it was first released: [table, column, type]. schema.sql has them for new
+// databases; existing ones get them the first time this process opens the company.
+const ADDED_COLUMNS: [string, string, string][] = [['employees', 'blood_group', 'TEXT']];
+const addColumnsPg = ADDED_COLUMNS.map(([t, c, type]) => `\nALTER TABLE ${t} ADD COLUMN IF NOT EXISTS ${c} ${type};`).join('');
+function addColumnsSqlite(db: SqliteDatabase) {
+  for (const [table, column, type] of ADDED_COLUMNS) {
+    const has = () => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+    if (has()) continue;
+    try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`); }
+    catch (e) { if (!has()) throw e; } // another process may have added it just now
+  }
+}
+
 // The Postgres form of the tables for the platform ('platform') or one company (any other key).
 const pgSchema = (key: string) => schemaToPg(readSql(key === 'platform' ? 'platform.sql' : 'schema.sql'));
 
@@ -47,6 +60,7 @@ function createDriver(): Driver {
         db = new DatabaseSync(key === 'platform' ? path.join(dataDir, 'platform.db') : path.join(dataDir, 'tenants', `${key}.db`));
         db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
         db.exec(schemaFor(key));
+        if (key !== 'platform') addColumnsSqlite(db);
         open.set(key, db);
       }
       return db;
@@ -69,7 +83,7 @@ function createDriver(): Driver {
 
   return pgsync.create(
     pick.kind === 'pg' ? { url: pick.url } : { dir: process.env.PGLITE_DIR || undefined },
-    (key: string) => schemaToPg(schemaFor(key)),
+    (key: string) => schemaToPg(schemaFor(key)) + (key === 'platform' ? '' : addColumnsPg),
   );
 }
 

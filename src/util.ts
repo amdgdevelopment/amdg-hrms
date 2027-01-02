@@ -33,6 +33,7 @@ function storeFile(file: Express.Multer.File) {
 }
 const photoUpload = makeUpload({ kinds: ['.jpg', '.jpeg', '.png', '.webp'], maxMb: 3 });
 const importUpload = makeUpload({ kinds: ['.csv', '.xlsx'], maxMb: 1 });
+const logoUpload = makeUpload({ kinds: ['.jpg', '.jpeg', '.png', '.webp'], maxMb: 2 });
 const docUpload = makeUpload({ kinds: ['.pdf', '.jpg', '.jpeg', '.png', '.doc', '.docx'], maxMb: 4 });
 
 // Staff photos are stored as 3:4 portraits (600 x 800 JPEG). The browser lets the user frame the crop;
@@ -44,6 +45,17 @@ async function portrait(file: Express.Multer.File) {
   return { ...file, buffer, size: buffer.length, originalname: 'photo.jpg' };
 }
 
+// The company logo: at most 400 x 400, never enlarged, as PNG so that transparency stays. The content decides what
+// it is: an SVG (or anything else) under a picture's name is refused.
+async function logoImage(file: Express.Multer.File) {
+  const sharp = require('sharp') as typeof import('sharp');
+  const image = sharp(file.buffer, { limitInputPixels: 50e6 });
+  const { format } = await image.metadata();
+  if (!['png', 'jpeg', 'webp'].includes(String(format))) throw new Error('Not a PNG, JPG or WebP picture.');
+  const buffer = await image.rotate().resize(400, 400, { fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+  return { ...file, buffer, size: buffer.length, originalname: 'logo.png' };
+}
+
 // Wrap a multer middleware so upload errors become flash messages instead of crashes.
 // Multer's stream callbacks lose the company context, so it is restored exactly as it was before carrying on.
 const safeUpload = (mw: Multer, field: string): RequestHandler => (req, res, next) => {
@@ -53,12 +65,17 @@ const safeUpload = (mw: Multer, field: string): RequestHandler => (req, res, nex
     else if (field === 'photo' && req.file) {
       try { req.file = await portrait(req.file); }
       catch { req.uploadError = 'That photo could not be read. Please use a normal JPG, PNG or WebP picture.'; req.file = undefined; }
+    } else if (field === 'logo' && req.file) {
+      try { req.file = await logoImage(req.file); }
+      catch { req.uploadError = 'That logo could not be read. Please use a normal JPG, PNG or WebP picture.'; req.file = undefined; }
     }
     next();
   }));
 };
 
 // Who may a user see? Staff: only themselves. Others: everyone.
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
 const canSeeAll = (user: SessionUser) => user && user.role !== 'staff';
 
 function visibleEmployeeIds(user: SessionUser) {
@@ -82,4 +99,4 @@ const intParam = (v: unknown) => (/^\d{1,9}$/.test(one(v)) ? Number(one(v)) : 0)
 
 function flash(req: Request, type: 'ok' | 'err', msg: string) { req.session.flash = { type, msg }; }
 
-export { one, intParam, UPLOAD_DIR, MIME, storeFile, photoUpload, docUpload, importUpload, safeUpload, canSeeAll, visibleEmployeeIds, dateParam, lists, flash };
+export { one, intParam, BLOOD_GROUPS, UPLOAD_DIR, MIME, storeFile, logoUpload, photoUpload, docUpload, importUpload, safeUpload, canSeeAll, visibleEmployeeIds, dateParam, lists, flash };

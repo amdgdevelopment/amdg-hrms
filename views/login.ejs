@@ -1,5 +1,5 @@
 <%- include('partials/head') %>
-<div class="auth">
+<div class="auth<%= error ? ' shake' : '' %>">
   <%- include('partials/auth-side') %>
   <div class="auth-card">
     <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
@@ -7,14 +7,14 @@
     <p class="sub"><%= org.tagline %></p>
     <% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>
     <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
-    <form method="post" action="/login" autocomplete="on">
+    <form class="float" method="post" action="/login" autocomplete="on">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
       <div class="field"><label for="company">Company code</label>
-        <input id="company" name="company" value="<%= code %>" required autocapitalize="none" spellcheck="false" <%= code ? '' : 'autofocus' %>></div>
+        <input placeholder=" " id="company" name="company" value="<%= code %>" required autocapitalize="none" spellcheck="false" <%= code ? '' : 'autofocus' %>></div>
       <div class="field"><label for="identifier">Email, mobile or Employee ID</label>
-        <input id="identifier" name="identifier" value="<%= ident %>" required <%= code ? 'autofocus' : '' %> autocomplete="username"></div>
+        <input placeholder=" " id="identifier" name="identifier" value="<%= ident %>" required <%= code ? 'autofocus' : '' %> autocomplete="username"></div>
       <div class="field"><label for="password">Password</label>
-        <input id="password" name="password" type="password" required autocomplete="current-password"></div>
+        <input placeholder=" " id="password" name="password" type="password" required autocomplete="current-password"></div>
       <button class="btn block" type="submit">Sign in</button>
     </form>
     <p class="center mute auth-link"><a href="/forgot">Forgot password?</a></p>

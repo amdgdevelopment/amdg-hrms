@@ -30,6 +30,7 @@ import notificationsRoutes from './routes/notifications';
 import reportsRoutes from './routes/reports';
 import settingsRoutes from './routes/settings';
 import idcardRoutes from './routes/idcard';
+import cardScanRoutes from './routes/cardScan';
 import filesRoutes from './routes/files';
 import cronRoutes from './routes/cron';
 
@@ -108,6 +109,9 @@ app.use((req, res, next) => {
   next();
 });
 
+// What the QR on a printed ID card opens. Public, and GET only. Ahead of the CSRF token, so a visitor who is not
+// signed in gets no session, and of the plan checks, so a printed card keeps working.
+app.use(cardScanRoutes);
 app.use(auth.csrf);
 
 // Health check: confirms the app can reach its database. No login, no data.

@@ -39,8 +39,8 @@
   <% } %>
 
   <% if (user.role === 'admin') { %>
-  <div class="card" style="border-color:#f3c6c3">
-    <h2 style="color:#b3261e">Delete this application</h2>
+  <div class="card card-danger">
+    <h2 class="text-err">Delete this application</h2>
     <p class="mute">Removes it and its approval history for good<%= app.status === 'approved' ? ' and gives the days back to the balance' : '' %>. This cannot be undone.</p>
     <form method="post" action="/leave/<%= app.id %>/delete" class="row" data-confirm="Permanently delete this leave application?">
       <input type="hidden" name="_csrf" value="<%= csrf %>">

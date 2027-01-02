@@ -1,15 +1,15 @@
 <%- include('_head') %>
-<div class="auth">
+<div class="auth<%= error ? ' shake' : '' %>">
   <%- include('../partials/auth-side') %>
   <div class="auth-card">
     <img class="auth-logo" src="/static/img/logo.png" alt="<%= platformName %> logo" width="120" height="120">
     <h1>Main administrator</h1>
     <p class="sub">Sign in</p>
     <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
-    <form method="post" action="/platform/login">
+    <form class="float" method="post" action="/platform/login">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
-      <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" value="<%= email %>" required autofocus autocomplete="username"></div>
-      <div class="field"><label for="password">Password</label><input id="password" type="password" name="password" required autocomplete="current-password"></div>
+      <div class="field"><label for="email">Email</label><input placeholder=" " id="email" type="email" name="email" value="<%= email %>" required autofocus autocomplete="username"></div>
+      <div class="field"><label for="password">Password</label><input placeholder=" " id="password" type="password" name="password" required autocomplete="current-password"></div>
       <button class="btn block" type="submit">Sign in</button>
     </form>
     <p class="center mute auth-link"><a href="/platform/forgot">Forgot password?</a></p>

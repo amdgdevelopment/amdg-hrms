@@ -22,6 +22,7 @@ const RULES: [RegExp, ModuleKey[]][] = [
   [/^\/leave(\/|$)/, ['leave']],
   [/^\/announcements(\/|$)/, ['announcements']],
   [/^\/idcard(-pdf)?(\/|$)/, ['idcards']],
+  [/^\/settings\/logo(\/|$)/, ['idcards']],
   [/^\/settings\/leave-types(\/|$)/, ['leave']],
 ];
 

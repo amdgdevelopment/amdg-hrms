@@ -1,4 +1,4 @@
-# AMDG HR
+# AMDG HRMS
 
 One portal for many companies: staff records with 3:4 photos, QR attendance with a location check, leave with
 approvals, calendar, announcements, ID cards, Excel/PDF reports, an audit log, subscriptions and email notifications.
@@ -21,6 +21,8 @@ Set these in `.env` **before the first start**: `PLATFORM_ADMIN_EMAIL` and `PLAT
 Do **not** use it on a real deployment.
 
 The address itself (`/`) shows a public homepage that explains the portal and lists the active plans.
+
+Pages have a light and a dark theme: they follow the device until the sun/moon button is used, then the choice is kept in that browser. The QR screen, ID card, PDFs, emails and printing stay light.
 
 ## What is new
 
@@ -296,6 +298,35 @@ Generated as `<prefix>-0001`. The company administrator can change it on the sta
 `.`, `_`, `-`; unique in the company whatever the letter case). It also signs the person in. After a change, print the
 ID card again.
 
+## ID cards
+
+A card has a front and a back, on screen and in the PDF. The back shows blood group, mobile, date of birth, address,
+emergency contact, "If found, please return to" (set *Return address* and *Return phone* in **Settings**) and a
+signature line. Blood group is set by the company administrator on the staff form.
+
+**Logo.** The company administrator can upload one (PNG, JPG or WebP, up to 2 MB; SVG is not accepted). It is fitted
+into 400 x 400 without enlarging, kept as PNG with its transparency, and used on the card and PDF in place of the
+AMDG emblem.
+
+**The QR on the card** opens a page at `/id/<company code>.<id>.<signature>`; it needs no sign-in and never marks
+attendance.
+
+| Who scans | Sees |
+|---|---|
+| Anyone with the card | name, photo, company and logo, designation, active or inactive, blood group, emergency contact |
+| The company's administrator, or the card's owner, signed in | also address, mobile, date of birth |
+
+- Set `APP_URL` to the portal's public address **before printing cards**. Without it (and `PUBLIC_BASE_URL`) the QR
+  carries the address the card was opened on.
+- The link is signed with `SESSION_SECRET` (or the key kept in the database). Changing that key stops every printed
+  card from working.
+- The link does not expire, and one card cannot be cancelled on its own: someone holding a lost card, or a photo of
+  it, can still see the public details. Deleting the person ends it; deactivating shows them as inactive.
+- A suspended company shows nothing. After a trial or subscription ends, or on a Free plan over its limit, the page
+  still works, also when the plan leaves out ID cards, so that emergency details stay available.
+- Not indexed, not cached, and limited to 200 requests per address in 10 minutes (counted per server process).
+- Cards printed before this change carry a plain text code (`HR-ID:...`) that opens nothing: print them again.
+
 ## Google Sheet sync (removed)
 
 The portal no longer sends anything to Google Sheets. Data already sent stays in the company's own Sheet; the company
@@ -314,7 +345,7 @@ Use *Export* for Excel, CSV or PDF files.
    `DATABASE_URL_UNPOOLED`, `POSTGRES_URL` and `DB_DRIVER` if set, as they can override it. If you set
    `SESSION_SECRET`, keep it the same; otherwise the key stored in the database is copied. Everyone signs in again.
 
-The current database is only read, and nothing switches by itself. A target that already holds AMDG HR data is
+The current database is only read, and nothing switches by itself. A target that already holds AMDG HRMS data is
 refused, and a failed copy leaves the target unchanged. The connection string is never saved or logged. Copying to
 SQLite is not supported. On Vercel the copy must finish within the request limit (30 s, see `vercel.json`); for more
 data, run the portal on a PC with `DATABASE_URL` set to the current database and copy from there.

@@ -139,7 +139,7 @@ async function copyTable(db: TargetDb, schema: string, company: Company | null, 
 
 async function write(db: TargetDb, job: Job) {
   if (!(await db.query('SELECT pg_try_advisory_xact_lock(7732) ok')).rows[0]!.ok) throw new Refused('Another copy into this database is already running.');
-  if (await hasData(db)) throw new Refused('The target already holds AMDG HR data. Nothing was changed. Use an empty database.');
+  if (await hasData(db)) throw new Refused('The target already holds AMDG HRMS data. Nothing was changed. Use an empty database.');
 
   const companies = tenant.platform(() => all<Company>('SELECT * FROM companies ORDER BY id'));
   job.companies = companies.length;

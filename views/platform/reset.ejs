@@ -10,10 +10,10 @@
     <a class="btn block" href="/platform/forgot">Ask for a new link</a>
     <% } else { %>
     <% if (error) { %><div class="alert err" role="alert"><%= error %></div><% } %>
-    <form method="post" action="/platform/reset?token=<%= encodeURIComponent(token) %>">
+    <form class="float" method="post" action="/platform/reset?token=<%= encodeURIComponent(token) %>">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
-      <div class="field"><label for="next">New password</label><input id="next" type="password" name="next" required minlength="8" autocomplete="new-password" aria-describedby="next-hint" autofocus><div class="hint" id="next-hint">At least 8 characters, with letters and numbers.</div></div>
-      <div class="field"><label for="confirm">Confirm new password</label><input id="confirm" type="password" name="confirm" required autocomplete="new-password"></div>
+      <div class="field"><label for="next">New password</label><input placeholder=" " id="next" type="password" name="next" required minlength="8" autocomplete="new-password" aria-describedby="next-hint" autofocus><div class="hint" id="next-hint">At least 8 characters, with letters and numbers.</div></div>
+      <div class="field"><label for="confirm">Confirm new password</label><input placeholder=" " id="confirm" type="password" name="confirm" required autocomplete="new-password"></div>
       <button class="btn block" type="submit">Update password</button>
     </form>
     <% } %>

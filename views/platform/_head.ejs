@@ -9,6 +9,8 @@
 <title><%= title %> · <%= platformName %></title>
 <link rel="stylesheet" href="/static/css/app.css">
 <link rel="stylesheet" href="/static/css/motion.css">
+<%# theme.js (client/theme.ts) is not deferred, so the theme is set before the page is painted. %>
+<script src="/static/js/theme.js"></script>
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/static/img/favicon-16.png">
@@ -29,10 +31,12 @@
       <a href="<%= href %>"<%- on(href) ? ' class="on" aria-current="page"' : '' %>><%= label %><% if (waiting && href === '/platform/requests') { %> <span class="count"><%= waiting %><span class="sr"> waiting</span></span><% } %></a>
     <% }) %>
   </nav>
+  <%- include('../partials/theme-toggle') %>
   <form method="post" action="/platform/logout"><input type="hidden" name="_csrf" value="<%= csrf %>"><button class="btn sm amber" type="submit">Sign out</button></form>
 </header>
 <main class="pwrap" id="content" tabindex="-1">
 <% } else { %>
 <main class="guest-wrap" id="content" tabindex="-1">
+<%- include('../partials/theme-toggle') %>
 <% } %>
 <% if (flash) { %><div class="alert <%= flash.type === 'ok' ? 'ok' : 'err' %>" role="status"><%= flash.msg %></div><% } %>

@@ -1,6 +1,6 @@
 {
-  "name": "AMDG HR",
-  "short_name": "AMDG HR",
+  "name": "AMDG HRMS",
+  "short_name": "AMDG HRMS",
   "description": "Staff Management & HRMS Portal",
   "start_url": "/",
   "scope": "/",

@@ -401,9 +401,19 @@ router.post('/companies/:id/support', (req, res) => {
 });
 
 // ---- plans
+// Why a plan must stay, or null when it can be deleted. Companies and payments keep pointing at their plan.
+function keptBecause(planId: number): string | null {
+  const count = (sql: string) => get<Count>(sql, planId)!.c;
+  if (saas.isFreePlan(planId)) return 'the Free plan is always needed';
+  const companies = count('SELECT COUNT(*) c FROM companies WHERE plan_id=?');
+  if (companies) return `${companies} company(ies) are on it`;
+  if (count('SELECT COUNT(*) c FROM payments WHERE plan_id=?')) return 'payments are recorded against it';
+  if (count("SELECT COUNT(*) c FROM plan_requests WHERE plan_id=? AND status='pending'")) return 'a request for it is waiting';
+  return null;
+}
 router.get('/plans', (req, res) => {
   const used = new Map(all<{ plan_id: number; c: number }>('SELECT plan_id, COUNT(*) c FROM companies GROUP BY plan_id').map((r) => [r.plan_id, r.c]));
-  res.render('platform/plans', { title: 'Plans', modules: MODULES, plans: saas.planCards().map((p) => ({ ...p, companies: used.get(p.id) || 0 })) });
+  res.render('platform/plans', { title: 'Plans', modules: MODULES, plans: saas.planCards().map((p) => ({ ...p, companies: used.get(p.id) || 0, kept: keptBecause(p.id) })) });
 });
 function planFields(b: Form): [string, number, number] | null {
   const name = String(b.name || '').trim(), max = Number(b.max_staff), price = Number(b.price_month);
@@ -468,6 +478,25 @@ router.post(['/plans', '/plans/:planId'], (req, res) => {
   });
   audit(req, 'plan_save', 'plan', id, { name: f[0], max_staff: f[1], price_month: f[2], price_quarter: longer.values[0], price_year: longer.values[1], disabled_modules: card.values[3] });
   done('ok', 'Plan saved.');
+});
+
+router.post('/plans/:planId/delete', (req, res) => {
+  const planId = intParam(req.params.planId);
+  const done = (type: 'ok' | 'err', msg: string) => { flash(req, type, msg); res.redirect('/platform/plans'); };
+  const out = tx((): { error: string } | { name: string } => {
+    drv.lockTx();
+    const plan = saas.planById(planId);
+    if (!plan) return { error: 'That plan does not exist.' };
+    const why = keptBecause(plan.id);
+    if (why) return { error: `${plan.name} cannot be deleted: ${why}.` };
+    // Only rejected and cancelled requests can be left by now; the activity log still records them.
+    for (const table of ['plan_requests', 'plan_details', 'plan_prices']) run(`DELETE FROM ${table} WHERE plan_id=?`, plan.id);
+    run('DELETE FROM plans WHERE id=?', plan.id);
+    return { name: plan.name };
+  });
+  if ('error' in out) return done('err', out.error);
+  audit(req, 'plan_delete', 'plan', planId, { name: out.name });
+  done('ok', `${out.name} plan deleted.`);
 });
 
 // ---- plan requests: approved by hand once the money has arrived

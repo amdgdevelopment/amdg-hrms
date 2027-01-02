@@ -70,6 +70,12 @@
     });
   }
 
+  // Print button:  <button data-print hidden>  (shown here, as printing needs script)
+  document.querySelectorAll<HTMLElement>('[data-print]').forEach(function (b) {
+    b.hidden = false;
+    b.addEventListener('click', function () { window.print(); });
+  });
+
   // Reload a page that follows a running job:  <div data-refresh="3">  (seconds)
   var refresh = document.querySelector('[data-refresh]');
   if (refresh) setTimeout(function () { window.location.replace(window.location.pathname); }, Number(refresh.getAttribute('data-refresh')) * 1000);

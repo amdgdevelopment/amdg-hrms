@@ -1,6 +1,6 @@
 <%- include('../partials/head') %>
 <% const days = String(s.working_days).split(','); %>
-<div class="tabs"><a href="#general">General</a><a href="#permissions">Permissions</a><% if (modules.leave) { %><a href="#leave">Leave types</a><% } %><a href="#departments">Departments</a><a href="#designations">Designations</a><a href="#cleardata">Clear test data</a></div>
+<div class="tabs"><a href="#general">General</a><% if (modules.idcards) { %><a href="#logo">Company logo</a><% } %><a href="#permissions">Permissions</a><% if (modules.leave) { %><a href="#leave">Leave types</a><% } %><a href="#departments">Departments</a><a href="#designations">Designations</a><a href="#cleardata">Clear test data</a></div>
 
 <% if (modules.attendance) { %><link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css"><% } %>
 <form class="card" id="general" method="post" action="/settings/general">
@@ -39,9 +39,38 @@
     </div><% } %>
     <% if (modules.email) { %><div class="field full"><label class="inline-check"><input type="checkbox" name="email_notifications" value="1" <%= s.email_notifications === '1' ? 'checked' : '' %>> Also send notifications by email</label><div class="hint">New announcements and approved leave are emailed to staff who have an email address. Everything else stays in the portal.</div></div><% } %>
     <% if (modules.attendance) { %><div class="field full"><label>Office network check (optional)</label><input name="allowed_ip_prefixes" value="<%= s.allowed_ip_prefixes %>" placeholder="e.g. 192.168.1. , 10.0.0."><div class="hint">Comma-separated address prefixes. When set, attendance can only be marked from those networks. Leave empty to allow any. Approved off-site duty is recorded by Administration as a manual entry.</div></div><% } %>
+    <% if (modules.idcards) { %><fieldset class="field full">
+      <legend>Back of the ID card: "If found, please return to"</legend>
+      <div class="form-grid">
+        <div class="field"><label for="return-address">Return address</label><textarea id="return-address" name="return_address" maxlength="200" aria-describedby="return-address-hint"><%= s.return_address %></textarea><div class="hint" id="return-address-hint">Up to 200 characters. The organisation name is printed above it.</div></div>
+        <div class="field"><label for="return-phone">Return phone</label><input id="return-phone" type="tel" name="return_phone" maxlength="20" inputmode="tel" value="<%= s.return_phone %>" aria-describedby="return-phone-hint"><div class="hint" id="return-phone-hint">Digits, spaces, + - ( ) only, at least 7 characters.</div></div>
+      </div>
+    </fieldset><% } %>
   </div>
   <button class="btn" type="submit">Save settings</button>
 </form>
+
+<% if (modules.idcards) { %>
+<div class="card" id="logo">
+  <h2>Company logo</h2>
+  <p class="mute">Printed on staff ID cards, on a white background.</p>
+  <div class="logo-set">
+    <span class="logo-tile"><img src="<%= s.logo ? '/files/' + s.logo : '/static/img/logo-emblem.png' %>" alt="<%= s.logo ? 'Current company logo' : 'Default emblem' %>" width="96" height="96"></span>
+    <div>
+      <% if (!s.logo) { %><p class="mute">No logo uploaded yet, so cards show the default emblem.</p><% } %>
+      <form method="post" action="/settings/logo" enctype="multipart/form-data">
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <div class="field"><label for="logo-file">Choose a picture</label><input id="logo-file" type="file" name="logo" accept="image/png,image/jpeg,image/webp" required aria-describedby="logo-hint"><div class="hint" id="logo-hint">JPG, PNG or WebP, up to 2 MB. Transparency is kept.</div></div>
+        <button class="btn" type="submit">Upload logo</button>
+      </form>
+      <% if (s.logo) { %><form class="mt" method="post" action="/settings/logo/delete" data-confirm="Remove the company logo?">
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <button class="btn danger" type="submit">Remove logo</button>
+      </form><% } %>
+    </div>
+  </div>
+</div>
+<% } %>
 
 <form class="card" id="permissions" method="post" action="/settings/permissions">
   <input type="hidden" name="_csrf" value="<%= csrf %>">
@@ -98,9 +127,9 @@
   </div>
 <% }) %>
 </div>
-<% if (!support) { %><form class="card" id="cleardata" method="post" action="/settings/clear-data" style="border-color:#f3c6c3">
+<% if (!support) { %><form class="card card-danger" id="cleardata" method="post" action="/settings/clear-data">
   <input type="hidden" name="_csrf" value="<%= csrf %>">
-  <h2 style="color:#b3261e">Clear test data</h2>
+  <h2 class="text-err">Clear test data</h2>
   <p class="mute">Permanently deletes the history you tick below, for example after testing. It <b>cannot be undone</b>. Always kept: administrator accounts, these Settings, departments, designations and leave types.</p>
   <div class="form-grid">
     <% [

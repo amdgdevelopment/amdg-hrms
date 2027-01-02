@@ -1,9 +1,9 @@
 import { Router } from 'express';
 const router = Router();
-import { get, all, run, setSetting, allSettings } from '../db';
+import { drv, get, all, run, tx, setting, setSetting, allSettings } from '../db';
 import { requireRole } from '../auth';
 import { audit } from '../audit';
-import { flash, one, intParam } from '../util';
+import { flash, one, intParam, logoUpload, safeUpload, storeFile } from '../util';
 import bcrypt from 'bcryptjs';
 import * as A from '../auth';
 import * as clearData from '../clearData';
@@ -58,8 +58,13 @@ router.post('/settings/general', admin, (req, res) => {
   }
   const days = ([] as string[]).concat(b.working_days || []).map(Number).filter((n) => n >= 0 && n <= 6);
   if (!days.length) errors.push('Select at least one working day.');
+  // A form without these fields leaves them as they are.
+  const text = (v: unknown, old: string) => (v === undefined ? old : String(v).replace(/\r\n/g, '\n').trim());
+  const returnAddress = text(b.return_address, before.return_address), returnPhone = text(b.return_phone, before.return_phone);
+  if (returnAddress.length > 200) errors.push('Return address can be at most 200 characters.');
+  if (returnPhone && !/^[0-9+\-\s()]{7,20}$/.test(returnPhone)) errors.push('Return phone number looks invalid.');
   if (errors.length) { flash(req, 'err', errors.join(' ')); return res.redirect('/settings'); }
-  const set = { org_name: (b.org_name as string).trim().slice(0, 100), tagline: String(b.tagline || '').trim(), office_start: b.office_start, office_end: b.office_end, grace_minutes: grace, half_day_hours: half, working_days: days.join(','), qr_refresh_seconds: qrs, allowed_ip_prefixes: String(b.allowed_ip_prefixes || '').trim(), approval_mode: b.approval_mode, location_check: b.location_check ? '1' : '0', location_radius_m: radius, office_lat: oLat, office_lng: oLng, email_notifications: b.email_notifications ? '1' : '0' };
+  const set = { org_name: (b.org_name as string).trim().slice(0, 100), tagline: String(b.tagline || '').trim(), office_start: b.office_start, office_end: b.office_end, grace_minutes: grace, half_day_hours: half, working_days: days.join(','), qr_refresh_seconds: qrs, allowed_ip_prefixes: String(b.allowed_ip_prefixes || '').trim(), approval_mode: b.approval_mode, location_check: b.location_check ? '1' : '0', location_radius_m: radius, office_lat: oLat, office_lng: oLng, email_notifications: b.email_notifications ? '1' : '0', return_address: returnAddress, return_phone: returnPhone };
   for (const [k, v] of Object.entries(set)) setSetting(k, v);
   // The main administrator's lists and emails use the company record, so keep its name in step.
   const companyId = req.company!.id;
@@ -67,6 +72,30 @@ router.post('/settings/general', admin, (req, res) => {
   audit(req, 'settings_update', 'settings', null, { changed: (Object.keys(set) as (keyof typeof set)[]).filter((k) => String(before[k]) !== String(set[k])) });
   flash(req, 'ok', 'Settings saved.');
   res.redirect('/settings');
+});
+
+// ---- company logo (on ID cards). Part of the ID cards module (see modules.ts).
+// Saves the new name and removes the old file together, so nothing is left behind.
+const replaceLogo = (save: () => string) => tx(() => {
+  drv.lockTx();
+  const old = setting('logo');
+  setSetting('logo', save());
+  if (old) run('DELETE FROM stored_files WHERE name=?', old);
+  return old;
+});
+
+router.post('/settings/logo', admin, safeUpload(logoUpload, 'logo'), (req, res) => {
+  const file = req.file;
+  if (req.uploadError || !file) { flash(req, 'err', req.uploadError || 'Choose a logo to upload.'); return res.redirect('/settings#logo'); }
+  const old = replaceLogo(() => storeFile(file));
+  audit(req, 'logo_update', 'settings', null, { replaced: !!old });
+  flash(req, 'ok', 'Logo saved.');
+  res.redirect('/settings#logo');
+});
+
+router.post('/settings/logo/delete', admin, (req, res) => {
+  if (replaceLogo(() => '')) { audit(req, 'logo_delete', 'settings', null, {}); flash(req, 'ok', 'Logo removed.'); }
+  res.redirect('/settings#logo');
 });
 
 router.post('/settings/permissions', admin, (req, res) => {

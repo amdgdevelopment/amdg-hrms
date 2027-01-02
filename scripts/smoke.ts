@@ -5,7 +5,9 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 import crypto from 'crypto';
-import { execFile } from 'child_process';
+import os from 'os';
+import zlib from 'zlib';
+import { execFile, execFileSync } from 'child_process';
 import type { AddressInfo } from 'net';
 import sharp from 'sharp';
 import { ROOT } from '../src/paths';
@@ -14,9 +16,11 @@ import T from '../src/time';
 import * as dbm from '../src/db';
 import * as qr from '../src/qr';
 import * as punches from '../src/punches';
+import { pickPhone } from '../src/phone';
 import * as schedule from '../src/schedule';
 import * as status from '../src/attendanceStatus';
 import app from '../src/app';
+import { resetCardLimits } from '../src/routes/cardScan';
 import * as demo from './seed-demo';
 import * as tenant from '../src/tenant';
 // The columns these checks read back.
@@ -25,9 +29,9 @@ interface Cols {
   used: number; pending: number; photo: string; attachment: string; emp_code: string; in_dist: number; in_lat: number; in_lng: number;
 }
 const company = demo.demoCompany('Admin@12345', 1);
-tenant.platform(() => dbm.run('UPDATE companies SET name=? WHERE id=?', 'AMDG HR', company.id));
+tenant.platform(() => dbm.run('UPDATE companies SET name=? WHERE id=?', 'AMDG HRMS', company.id));
 tenant.enter(company); // direct database checks below look at this company
-dbm.setSetting('org_name', 'AMDG HR');
+dbm.setSetting('org_name', 'AMDG HRMS');
 demo.seed();
 dbm.setSetting('location_check', '0'); // the earlier scan tests do not send a position; location tests come later
 
@@ -83,7 +87,7 @@ class Client {
   ok(/rel="icon"[^>]*href="\/favicon\.ico"/.test(r.t) && /apple-touch-icon/.test(r.t) && /manifest\.webmanifest/.test(r.t) && /\/static\/img\/logo\.png/.test(r.t), 'login page uses the logo and links the favicon set');
   r = await C().get('/favicon.ico'); ok(r.status === 200 && /icon/.test(r.type) && r.buf.length > 1000 && r.buf.readUInt16LE(2) === 1, '/favicon.ico serves a real .ico file');
   for (const f of ['logo.png', 'logo-emblem.png', 'favicon-32.png', 'favicon-16.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png']) { const a = await C().get('/static/img/' + f); ok(a.status === 200 && /png/.test(a.type) && a.buf.slice(1, 4).toString() === 'PNG', `image served: ${f}`); }
-  r = await C().get('/static/manifest.webmanifest'); ok(r.status === 200 && JSON.parse(r.t).icons.length === 2 && JSON.parse(r.t).short_name === 'AMDG HR', 'web app manifest is served and valid');
+  r = await C().get('/static/manifest.webmanifest'); ok(r.status === 200 && JSON.parse(r.t).icons.length === 2 && JSON.parse(r.t).short_name === 'AMDG HRMS', 'web app manifest is served and valid');
 
   // ---------- motion layer: own files only, loaded from this server
   for (const f of ['css/motion.css', 'js/motion.js', 'vendor/gsap/gsap.min.js', 'vendor/gsap/ScrollTrigger.min.js', 'vendor/lenis/lenis.min.js']) { const a = await C().get('/static/' + f); ok(a.status === 200 && a.buf.length > 500, `motion asset served: ${f}`); }
@@ -91,6 +95,27 @@ class Client {
   ok(['css/motion.css', 'vendor/gsap/gsap.min.js', 'vendor/gsap/ScrollTrigger.min.js', 'vendor/lenis/lenis.min.js', 'js/motion.js'].every((f) => r.t.includes('"/static/' + f + '"')) && !/<script(?![^>]*\bsrc=)/.test(r.t), 'homepage loads the motion files and has no inline script');
   ok((r.t.match(/<li>Staff records<\/li>/g) || []).length === 2 && /class="home-marquee" aria-hidden="true"/.test(r.t), 'feature name strip is decorative and hidden from screen readers');
   r = await C().get('/login'); ok(/motion\.css/.test(r.t) && /motion\.js/.test(r.t) && !/gsap|lenis/.test(r.t), 'sign-in page gets the light motion only');
+
+  // ---------- light / dark theme: theme.js runs in <head>, before the page is painted
+  const themeTag = '<script src="/static/js/theme.js"></script>';
+  r = await C().get('/static/js/theme.js'); ok(r.status === 200 && /data-theme/.test(r.t) && /prefers-color-scheme/.test(r.t), 'theme script is served');
+  for (const p of ['/', '/login']) {
+    r = await C().get(p);
+    ok(r.t.includes(themeTag) && r.t.indexOf(themeTag) < r.t.indexOf('</head>') && (r.t.match(/data-theme-toggle/g) || []).length === 1 && !/<script(?![^>]*\bsrc=)/.test(r.t), `${p} loads the theme script in its head, has one theme switch and no inline script`);
+  }
+
+  // ---------- floating labels, the refused sign-in shake and the page loader
+  // every field of a floating-label form keeps its label and has the placeholder the CSS relies on
+  const floats = (html: string) => {
+    const inputs = (html.match(/<form class="float[\s\S]*?<\/form>/g) || []).join('').match(/<input (?:<%|[^>])*>/g) || [];
+    const shown = inputs.filter((i) => !i.includes('type="hidden"'));
+    return shown.length > 0 && shown.every((i) => i.includes('placeholder=" "') && html.includes(`<label for="${/ id="([^"]+)"/.exec(i)?.[1]}"`));
+  };
+  for (const p of ['/login', '/register', '/platform/login']) { r = await C().get(p); ok(floats(r.t) && !r.t.includes('auth shake'), `${p} has floating labels and does not shake when first opened`); }
+  const wrong = C(); await wrong.get('/login');
+  r = await wrong.post('/login', { company: 'demo', identifier: 'nobody@amdghr.local', password: 'Wrong@123' });
+  ok(r.t.includes('class="auth shake"') && floats(r.t), 'a refused sign-in shakes the card');
+  r = await C().get('/static/js/motion.js'); ok(['load-bar', 'load-mark', 'data-sent'].every((w) => r.t.includes(w)), 'motion script has the page loader and the send-once guard');
 
   r = await C().get('/'); ok(/<h3>Free<\/h3>/.test(r.t) && /Up to 5 active staff/.test(r.t), 'homepage lists the Free plan');
 
@@ -108,6 +133,7 @@ class Client {
   r = await admin.post('/account/password', { current: 'Admin@12345', next: 'Admin@54321x', confirm: 'Admin@54321x' });
   ok(r.status === 302 && r.loc === '/', 'admin changed password');
   r = await admin.get('/'); ok(/class="logo-img" src="\/static\/img\/logo-emblem\.png"/.test(r.t), 'sidebar shows the logo');
+  ok(r.t.includes('<script src="/static/js/theme.js"></script>') && (r.t.match(/data-theme-toggle/g) || []).length === 1 && !/<script(?![^>]*\bsrc=)/.test(r.t), 'dashboard loads the theme script, has one theme switch and no inline script');
   for (const p of ['/', '/staff', '/staff?q=ravi', '/staff/new', '/staff/1', '/staff/4', '/attendance', '/attendance/session', '/attendance/manual', '/corrections', '/leave/approvals', '/leave/approvals?tab=all', '/leave', '/leave/apply', '/calendar', '/calendar?view=week', '/calendar?view=day', '/announcements', '/reports', '/settings', '/audit', '/audit?q=login', '/audit/sign-ins', '/directory', '/directory?q=a', '/notifications', '/idcard', '/scan']) {
     r = await admin.get(p); ok(r.status === 200, `admin GET ${p} -> ${r.status}`);
     if (r.status !== 200) console.log('     ', (/<p>([^<]*)<\/p>/.exec(r.t) || [])[1]);
@@ -290,7 +316,7 @@ class Client {
   for (const p of ['/staff', '/settings', '/audit', '/attendance/session', '/leave/approvals']) { r = await ravi.get(p); ok(r.status === 403, `staff blocked from ${p}`); }
   await admin.post('/staff/6/status', { status: 'inactive' });
   const g = C(); r = await g.login('kiran@amdghr.local', 'Demo@12345'); ok(r.status === 401, 'inactive user cannot log in');
-  await admin.post('/settings/general', { org_name: 'AMDG HR', tagline: 'T', office_start: '09:30', office_end: '18:00', grace_minutes: '10', half_day_hours: '4', working_days: ['1', '2', '3', '4', '5', '6'], qr_refresh_seconds: '45', approval_mode: 'either', allowed_ip_prefixes: '', location_check: '1', location_radius_m: '150' });
+  await admin.post('/settings/general', { org_name: 'AMDG HRMS', tagline: 'T', office_start: '09:30', office_end: '18:00', grace_minutes: '10', half_day_hours: '4', working_days: ['1', '2', '3', '4', '5', '6'], qr_refresh_seconds: '45', approval_mode: 'either', allowed_ip_prefixes: '', location_check: '1', location_radius_m: '150' });
   ok(dbm.setting('approval_mode') === 'either' && dbm.setting('office_start') === '09:30', 'settings saved');
   // ---------- office map picker (Settings)
   r = await admin.get('/settings');
@@ -298,7 +324,7 @@ class Client {
   for (const f of ['leaflet.js', 'leaflet.css', 'images/marker-icon.png']) { const a = await admin.get('/static/vendor/leaflet/' + f); ok(a.status === 200, `map asset served: ${f}`); }
   const hdr = (await fetch(base + '/login')).headers.get('content-security-policy') || '';
   ok(/img-src[^;]*tile\.openstreetmap\.org/.test(hdr) && /connect-src[^;]*nominatim\.openstreetmap\.org/.test(hdr) && /script-src 'self'(;|$)/.test(hdr), 'CSP allows map tiles and address search but still no outside scripts');
-  const good = { org_name: 'AMDG HR', tagline: 'T', office_start: '09:30', office_end: '18:00', grace_minutes: '10', half_day_hours: '4', working_days: ['1', '2', '3', '4', '5', '6'], qr_refresh_seconds: '45', approval_mode: 'either', allowed_ip_prefixes: '', location_check: '1', location_radius_m: '150' };
+  const good = { org_name: 'AMDG HRMS', tagline: 'T', office_start: '09:30', office_end: '18:00', grace_minutes: '10', half_day_hours: '4', working_days: ['1', '2', '3', '4', '5', '6'], qr_refresh_seconds: '45', approval_mode: 'either', allowed_ip_prefixes: '', location_check: '1', location_radius_m: '150' };
   await admin.get('/settings');
   r = await admin.post('/settings/general', { ...good, office_lat: '23.022500', office_lng: '72.571400' });
   ok(dbm.setting('office_lat') === '23.022500' && dbm.setting('office_lng') === '72.571400', 'office location picked on the map is saved');
@@ -385,7 +411,7 @@ class Client {
   // ---------- a company name sent twice
   await admin.get('/settings');
   r = await admin.post('/settings/general', { ...good, org_name: ['First', 'Second'] });
-  ok(r.status === 302 && dbm.setting('org_name') === 'AMDG HR', 'company name sent twice is refused, not a crash');
+  ok(r.status === 302 && dbm.setting('org_name') === 'AMDG HRMS', 'company name sent twice is refused, not a crash');
   r = await admin.get('/settings'); ok(/Organisation name is required/.test(r.t), 'and the reason is shown');
 
   // ---------- ID card button only for those who may open the card
@@ -724,6 +750,175 @@ class Client {
     app.response.render = render;
   }
 
+  // ---------- ID card: company logo, back of the card, and the page its QR opens
+  {
+    const boss = C(); await boss.login('admin@amdghr.local', 'Admin@54321x');
+    const id = dbm.createEmployeeWithUser({ name: 'Card Holder', email: 'card@amdghr.local', mobile: '9000011111', role: 'staff', password: 'Card@12345', mustChange: 0 });
+    const owner = C(); await owner.login('card@amdghr.local', 'Card@12345');
+    const peer = C(); await peer.login('meena@amdghr.local', 'Meena@54321');
+    const form = { name: 'Card Holder', email: 'card@amdghr.local', mobile: '9000011111', role: 'staff', dob: '1990-03-05', address: '12 Lake Road, Kochi', emergency_contact: 'Anu 9000022222' };
+    await boss.get(`/staff/${id}/edit`);
+    r = await boss.post(`/staff/${id}`, { ...form, blood_group: 'Z+' }); ok(r.status === 422 && /valid blood group/.test(r.t), 'an unknown blood group is refused');
+    r = await boss.post(`/staff/${id}`, { ...form, blood_group: 'AB-' }); ok(r.status === 302 && dbm.get<{ b: string }>('SELECT blood_group b FROM employees WHERE id=?', id)!.b === 'AB-', 'blood group saved');
+    await boss.post(`/staff/${id}`, form); ok(dbm.get<{ b: string }>('SELECT blood_group b FROM employees WHERE id=?', id)!.b === 'AB-', 'a form without the field keeps it');
+    r = await boss.get(`/staff/${id}`); ok(/<dt>Blood group<\/dt><dd>AB-<\/dd>/.test(r.t), 'profile shows the blood group');
+    r = await boss.get('/staff/new'); ok(/name="blood_group"/.test(r.t) && /<option >O-<\/option>/.test(r.t), 'add staff offers the blood groups');
+
+    // return contact
+    await boss.get('/settings');
+    const general = { org_name: 'AMDG HRMS', tagline: 'T', office_start: '10:00', office_end: '18:00', grace_minutes: '15', half_day_hours: '4', working_days: '1', qr_refresh_seconds: '45', approval_mode: 'two_level', location_radius_m: '150' };
+    await boss.post('/settings/general', { ...general, return_address: 'Head Office, MG Road', return_phone: 'call me' }); ok(dbm.setting('return_address') === '', 'a bad return phone saves nothing');
+    await boss.post('/settings/general', { ...general, return_address: 'Head Office, MG Road', return_phone: '+91 484 2000000' });
+    await boss.post('/settings/general', general);
+    ok(dbm.setting('return_address') === 'Head Office, MG Road' && dbm.setting('return_phone') === '+91 484 2000000', 'return contact is saved, and kept when the form leaves it out');
+
+    // logo upload
+    const put = (c: Client, data: Buffer | string, name: string) => { const f = new FormData(); f.append('logo', new Blob([data as string]), name); return c.req('POST', `/settings/logo?_csrf=${c.csrf}`, f); };
+    const logos = () => dbm.get<Cols>("SELECT COUNT(*) c FROM stored_files WHERE mime='image/png'")!.c;
+    const art = (w: number, h: number) => sharp({ create: { width: w, height: h, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 0.4 } } }).png().toBuffer();
+    const had = logos();
+    await boss.get('/settings');
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
+    await put(boss, svg, 'logo.svg'); await put(boss, svg, 'logo.png');
+    await put(boss, 'not a picture', 'logo.png'); await put(boss, Buffer.alloc(2 * 1024 * 1024 + 1), 'big.png');
+    ok(dbm.setting('logo') === '' && logos() === had, 'SVG (also renamed), junk and files over 2 MB are refused');
+    await boss.get('/settings');
+    r = await put(owner, await art(10, 10), 'x.png'); ok(r.status === 403 && dbm.setting('logo') === '', 'staff cannot upload a logo');
+    const token = boss.csrf; boss.csrf = 'x'; r = await put(boss, await art(10, 10), 'x.png'); boss.csrf = token;
+    ok(r.status === 403 && dbm.setting('logo') === '', 'the upload needs the CSRF token');
+    r = await put(boss, await art(1000, 500), 'wide.png');
+    const first = dbm.setting('logo');
+    r = await owner.get('/files/' + first);
+    let m = await sharp(r.buf).metadata();
+    ok(r.status === 200 && m.format === 'png' && m.width === 400 && m.height === 200 && m.hasAlpha, 'logo is fitted into 400x400 as PNG with its transparency, and staff can read it');
+    await boss.get('/settings');
+    await put(boss, await sharp(await art(50, 60)).webp().toBuffer(), 'small.webp');
+    const logo = dbm.setting('logo');
+    m = await sharp((await boss.get('/files/' + logo)).buf).metadata();
+    ok(logo !== first && m.format === 'png' && m.width === 50 && m.height === 60 && logos() === had + 1 && !dbm.get('SELECT 1 FROM stored_files WHERE name=?', first), 'a new logo replaces the old file and is not enlarged');
+
+    // the card and its back
+    const pdfText = (b: Buffer) => {
+      let out = '';
+      for (const s of b.toString('latin1').matchAll(/stream\n([\s\S]*?)\nendstream/g)) {
+        let t = ''; try { t = zlib.inflateSync(Buffer.from(s[1]!, 'latin1')).toString('latin1'); } catch { continue; }
+        for (const tj of t.matchAll(/\[(.*?)\] TJ/g)) out += [...tj[1]!.matchAll(/<([0-9a-f]+)>/g)].map((h) => Buffer.from(h[1]!.length % 2 ? h[1]! + '0' : h[1]!, 'hex').toString('latin1')).join('') + '\n';
+      }
+      return out;
+    };
+    await owner.get('/');
+    r = await owner.get('/idcard');
+    ok(r.t.includes(`/files/${logo}`) && /AB-/.test(r.t) && /Head Office, MG Road/.test(r.t) && /12 Lake Road/.test(r.t), 'the card shows the logo and the back details');
+    const jsQR = require(path.join(ROOT, 'public', 'js', 'vendor', 'jsQR.js')) as (d: Uint8ClampedArray, w: number, h: number) => { data: string } | null;
+    const src = /class="qrimg" src="data:image\/png;base64,([^"]+)"/.exec(r.t.replace(/&#43;/g, '+'))![1]!;
+    const decode = async (size: number) => {
+      const img = await sharp(Buffer.from(src, 'base64')).resize(size, size).ensureAlpha().raw().toBuffer();
+      return jsQR(new Uint8ClampedArray(img), size, size)?.data || '';
+    };
+    const link = await decode(440);
+    const at = new URL(link).pathname;
+    ok(new RegExp(`^/id/demo\\.${id}\\.[A-Za-z0-9_-]{22}$`).test(at) && await decode(160) === link, `the QR holds the card link and reads at a small size (${link.length} characters)`);
+    r = await owner.get('/idcard-pdf');
+    const words = pdfText(r.buf);
+    ok((r.buf.toString('latin1').match(/\/Type \/Page\b(?!s)/g) || []).length === 2, 'the PDF has a front and a back');
+    ok(['AB-', '9000011111', '12 Lake Road, Kochi', 'Anu 9000022222', 'IF FOUND, PLEASE RETURN TO', 'Head Office, MG Road', '+91 484 2000000', 'Authorised signature'].every((w) => words.includes(w)), 'the back carries the details, return contact and signature line');
+
+    // a very long address must not start another page
+    dbm.run('UPDATE employees SET address=? WHERE id=?', 'Very long address line, '.repeat(60), id);
+    r = await owner.get('/idcard-pdf'); ok((r.buf.toString('latin1').match(/\/Type \/Page\b(?!s)/g) || []).length === 2, 'a long address is cut short, not moved to a third page');
+    dbm.run('UPDATE employees SET address=? WHERE id=?', form.address, id);
+
+    // line breaks from the address box (CR LF) are saved as LF, and an address already stored with CR prints cleanly
+    await boss.get(`/staff/${id}/edit`);
+    await boss.post(`/staff/${id}`, { ...form, address: '12 Lake Road\r\nKochi\r682001' });
+    ok(dbm.get<{ a: string }>('SELECT address a FROM employees WHERE id=?', id)!.a === '12 Lake Road\nKochi\n682001', 'an address is saved without carriage returns');
+    dbm.run('UPDATE employees SET address=?, emergency_contact=? WHERE id=?', '12 Lake Road\r\nKochi\r682001', 'Anu\r\n9000022222', id);
+    dbm.setSetting('return_address', 'Head Office\r\nMG Road');
+    r = await owner.get('/idcard-pdf');
+    const lines = pdfText(r.buf);
+    ok(!/[\r\xd0]/.test(lines) && ['12 Lake Road', 'Kochi', '682001', 'Anu', '9000022222', 'Head Office', 'MG Road'].every((w) => lines.split('\n').includes(w)), 'the PDF prints no carriage returns');
+    dbm.setSetting('return_address', 'Head Office, MG Road');
+
+    // "Call emergency contact" dials one number, never digit groups joined together
+    for (const [text, want] of [['Dad 98777 22222 - 98888 33333', '9877722222'], ['Room 12, 2024-2025 98777 22222', '9877722222'], ['Flat 12, 2024-2025', '']] as const) {
+      dbm.run('UPDATE employees SET emergency_contact=? WHERE id=?', text, id);
+      const page = (await C().get(at)).t, tel = /idscan-call" href="tel:([^"]*)"/.exec(page)?.[1]?.replace('&#43;', '+') || '';
+      ok(tel === want, `emergency call for "${text}" dials "${want}" (got "${tel}")`);
+    }
+    dbm.run('UPDATE employees SET address=?, emergency_contact=? WHERE id=?', form.address, form.emergency_contact, id);
+
+    const phones: [string, string][] = [
+      ['Anu 9000022222', '9000022222'], ['Dad 98777 22222 - 98888 33333', '9877722222'], ['Room 12, 2024-2025 98777 22222', '9877722222'],
+      ['Mum +91 98777 22222', '+919877722222'], ['+91-9877722222', '+919877722222'], ['098777 22222', '09877722222'], ['Office +91 484 2000000', '+914842000000'],
+      ['Flat 12 98777 22222', '9877722222'], ['98777 22222 98888 33333', '9877722222'], ['Sis +971 50 123 4567', '+971501234567'],
+      ['98777-22222', '9877722222'], ['+91 98777-22222', '+919877722222'], ['0484-2000000', '04842000000'], ['+1 555-123-4567', '+15551234567'],
+      ['Dad 98777-22222 - 98888-33333', '9877722222'], ['9877722222-9888833333', '9877722222'], ['98777 22222-98888 33333', '9877722222'], ['2024-2025 98777-22222', '9877722222'],
+      ['+65 9123 4567-91234567', ''], ['12-03-1990', ''],
+      ['Mother', ''], ['Flat 12, 2024-2025', ''], ['Room 98765 98777 22222', ''], ['987772222298888', ''], ['+12345', ''], ['+1234567890123456', ''],
+    ];
+    const wrong = phones.filter(([text, want]) => pickPhone(text) !== want).map(([text]) => `${text} => ${pickPhone(text)}`);
+    ok(!wrong.length, `a phone number is picked only when it is clear ${wrong.join('; ')}`);
+
+    // the page behind the QR
+    const secretBits = /12 Lake Road|9000011111|05 Mar 1990|05-03-1990|1990-03-05/;
+    const anon = C(); r = await anon.get(at);
+    ok(r.status === 200 && /Card Holder/.test(r.t) && /AB-/.test(r.t) && /Anu 9000022222/.test(r.t) && />ACTIVE</.test(r.t) && /AMDG HRMS/.test(r.t), 'anyone scanning sees name, company, status, blood group and emergency contact');
+    ok(!secretBits.test(r.t) && !/card@amdghr/.test(r.t) && !Object.keys(anon.jar).length, 'and no address, mobile, date of birth or email; no session is made');
+    const head = await fetch(base + at);
+    ok(head.headers.get('cache-control') === 'no-store' && /noindex/.test(head.headers.get('x-robots-tag') || '') && head.headers.get('referrer-policy') === 'no-referrer' && /name="robots" content="noindex/.test(await head.text()), 'the page is not stored or indexed');
+    const full = (t: string) => /12 Lake Road/.test(t) && /9000011111/.test(t) && /<dt>Date of birth<\/dt><dd>[^<]*1990/.test(t);
+    ok(full((await owner.get(at)).t), 'the owner, signed in, sees address, mobile and date of birth');
+    ok(full((await boss.get(at)).t), 'so does the administrator');
+    r = await peer.get(at); ok(r.status === 200 && /Card Holder/.test(r.t) && !secretBits.test(r.t) && !/class="side"/.test(r.t), 'a colleague sees no more than a stranger');
+    r = await anon.get(at + '/logo'); ok(r.status === 200 && /png/.test(r.type), 'the logo is served through the card link');
+    r = await anon.get(at + '/photo'); ok(r.status === 404, 'no photo, no file');
+    r = await anon.get('/files/' + logo); ok(r.status === 302 && r.loc === '/login', 'files stay closed to the public');
+    const pic = new FormData(); pic.append('mobile', form.mobile); pic.append('address', form.address); pic.append('emergency_contact', form.emergency_contact);
+    pic.append('photo', new Blob([await art(30, 40)], { type: 'image/png' }), 'p.png');
+    await owner.get(`/staff/${id}`); await owner.req('POST', `/staff/${id}?_csrf=${owner.csrf}`, pic);
+    r = await anon.get(at + '/photo'); ok(r.status === 200 && /jpeg/.test(r.type), 'the photo is served through the card link');
+    r = await anon.get(at); ok(r.t.includes(`src="${at}/photo"`) && !r.t.includes('/files/'), 'and the page points only at card links');
+    const other = (ch: string) => (ch === 'A' ? 'B' : 'A');
+    const bad = [at.slice(0, -1) + other(at.slice(-1)), at.replace(`.${id}.`, '.1.'), at.replace('demo.', 'nomail.'), at.replace('demo.', 'nobody-here.'), at.slice(0, -1), at + 'A'];
+    for (const b of bad) for (const tail of ['', '/photo', '/logo']) { const x = await anon.get(b + tail); if (x.status !== 404 || /Card Holder/.test(x.t)) ok(false, `tampered link answered: ${b + tail} ${x.status}`); }
+    ok(true, 'changed, shortened or re-pointed links are refused');
+    r = await anon.get(at + '/signin'); ok(r.status === 302 && r.loc === '/login?company=demo', 'signing in from the card goes to the company\'s sign-in');
+    await anon.get('/login'); r = await anon.post('/login', { company: 'demo', identifier: 'card@amdghr.local', password: 'Card@12345' });
+    ok(r.loc === at && full((await anon.get(at)).t), 'and comes back to the card');
+    const marks = () => dbm.get<Cols>('SELECT COUNT(*) c FROM attendance')!.c;
+    const before = marks(); await owner.get(at); ok(marks() === before, 'opening the card marks no attendance');
+    dbm.run("UPDATE users SET status='inactive' WHERE employee_id=?", id);
+    r = await C().get(at); ok(r.status === 200 && />INACTIVE</.test(r.t), 'an inactive person is shown as inactive');
+    process.env.APP_URL = 'https://cards.example.test/';
+    await boss.get('/'); r = await boss.get(`/idcard/${id}`);
+    const src2 = /class="qrimg" src="data:image\/png;base64,([^"]+)"/.exec(r.t)![1]!;
+    const img = await sharp(Buffer.from(src2, 'base64')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    ok(jsQR(new Uint8ClampedArray(img.data), img.info.width, img.info.height)!.data === 'https://cards.example.test' + at, 'the configured address goes into the QR, whatever the Host header');
+    process.env.APP_URL = '';
+
+    // removing the logo
+    await boss.get('/settings');
+    r = await boss.post('/settings/logo/delete'); ok(r.status === 302 && dbm.setting('logo') === '' && !dbm.get('SELECT 1 FROM stored_files WHERE name=?', logo), 'removing the logo deletes its file');
+    r = await boss.get(`/idcard/${id}`); ok(r.t.includes('/static/img/logo-emblem.png') && (await boss.get(`/idcard-pdf/${id}`)).status === 200, 'and the card falls back to the emblem');
+    ok(['logo_update', 'logo_delete'].every((a) => dbm.get('SELECT 1 FROM audit_logs WHERE action=?', a)), 'logo changes are audited');
+
+    let limited = 0;
+    for (let i = 0; i < 210 && !limited; i++) if ((await anon.get(at)).status === 429) limited = i;
+    ok(limited > 0, 'the card page is rate limited');
+    resetCardLimits();
+  }
+
+  // ---------- an existing install gets the new column
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-migrate-'));
+    const driver = process.env.DB_DRIVER === 'sqlite' ? 'sqlite' : 'pglite';
+    const boot = (mode: string) => execFileSync(process.execPath, [path.join(__dirname, 'migrate-check.js'), mode],
+      { env: { ...process.env, DB_DRIVER: driver, DATA_DIR: dir, PGLITE_DIR: dir }, encoding: 'utf8' });
+    boot('old');
+    ok(/RESULT \[.*"blood_group":"O\+"/.test(boot('new')), 'an existing company database gets the blood group column at start');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   // ---------- clear test data (runs last: it wipes data)
   const cnt = (sql: string) => dbm.get<Cols>(sql)!.c;
   const CL = { attendance: 'SELECT COUNT(*) c FROM attendance', leave: 'SELECT COUNT(*) c FROM leave_applications', notif: 'SELECT COUNT(*) c FROM notifications', ann: 'SELECT COUNT(*) c FROM announcements', cal: "SELECT COUNT(*) c FROM calendar_events WHERE type<>'holiday'", hol: "SELECT COUNT(*) c FROM calendar_events WHERE type='holiday'", staff: "SELECT COUNT(*) c FROM users WHERE role<>'admin'" };
@@ -743,7 +938,7 @@ class Client {
   r = await admin.post('/settings/clear-data', { ...okPw, scope: ['attendance', 'leave', 'notifications', 'announcements', 'calendar'] });
   ok(cnt(CL.attendance) === 0 && dbm.get<Cols>('SELECT COUNT(*) c FROM attendance_punches')!.c === 0 && cnt(CL.leave) === 0 && dbm.get<Cols>('SELECT COUNT(*) c FROM leave_approvals')!.c === 0 && cnt(CL.notif) === 0 && cnt(CL.ann) === 0 && cnt(CL.cal) === 0, 'ticked categories are cleared');
   ok(cnt(CL.hol) > 0 && cnt(CL.staff) === before.s && cnt(CL.staff) > 0, 'unticked categories (holidays, staff) are kept');
-  ok(dbm.get<Cols>("SELECT COUNT(*) c FROM users WHERE role='admin'")!.c >= 1 && dbm.setting('org_name') === 'AMDG HR' && dbm.get<Cols>('SELECT COUNT(*) c FROM leave_types')!.c >= 4 && dbm.get<Cols>('SELECT COUNT(*) c FROM departments')!.c >= 3, 'administrator, settings, leave types and departments are always kept');
+  ok(dbm.get<Cols>("SELECT COUNT(*) c FROM users WHERE role='admin'")!.c >= 1 && dbm.setting('org_name') === 'AMDG HRMS' && dbm.get<Cols>('SELECT COUNT(*) c FROM leave_types')!.c >= 4 && dbm.get<Cols>('SELECT COUNT(*) c FROM departments')!.c >= 3, 'administrator, settings, leave types and departments are always kept');
   ok(!!dbm.get<Cols>("SELECT 1 FROM audit_logs WHERE action='data_cleared'"), 'the clearing is recorded in the audit log');
   r = await admin.get('/leave'); ok(r.status === 200 && /days left/.test(r.t), 'leave balances are recreated automatically after clearing');
   r = await admin.post('/settings/clear-data', { ...okPw, scope: ['holidays', 'audit', 'staff'] });

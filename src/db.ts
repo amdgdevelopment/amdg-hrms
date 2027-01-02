@@ -9,7 +9,7 @@ import type { SqlParam } from './driver/types';
 const drv = createDriver();
 const { get, all, run, tx } = drv;
 const IS_PG = drv.dialect === 'pg';
-const PLATFORM_NAME = process.env.PLATFORM_NAME || 'AMDG HR';
+const PLATFORM_NAME = process.env.PLATFORM_NAME || 'AMDG HRMS';
 
 const DEFAULT_SETTINGS = {
   org_name: PLATFORM_NAME,
@@ -30,6 +30,9 @@ const DEFAULT_SETTINGS = {
   location_radius_m: '150',
   office_lat: '', // optional fixed office position; when set it replaces the QR screen's own (often inaccurate) location
   office_lng: '',
+  logo: '', // stored_files name of the company logo shown on ID cards; empty = the portal's emblem
+  return_address: '', // "If found, please return to", on the back of the ID card
+  return_phone: '',
 };
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;
 export type Settings = Record<SettingKey, string>;

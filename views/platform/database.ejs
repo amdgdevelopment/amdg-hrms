@@ -7,9 +7,9 @@
   <% if (test) { %>
     <div class="alert <%= test.hasData || !test.canCreate ? 'err' : 'ok' %>" role="status">
       Connected (Postgres <%= test.version %>).
-      <% if (test.hasData) { %>It already holds AMDG HR data<%= test.companies === null ? '' : ` (${test.companies} companies)` %>, so a copy would be refused.
+      <% if (test.hasData) { %>It already holds AMDG HRMS data<%= test.companies === null ? '' : ` (${test.companies} companies)` %>, so a copy would be refused.
       <% } else if (!test.canCreate) { %>This user may not create schemas there, so a copy would fail.
-      <% } else { %>It holds no AMDG HR data and is ready for a copy.<% } %>
+      <% } else { %>It holds no AMDG HRMS data and is ready for a copy.<% } %>
       <% if (test.otherTables) { %>Other tables found: <%= test.otherTables %> (they are left alone).<% } %>
     </div>
   <% } %>

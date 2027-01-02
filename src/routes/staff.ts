@@ -9,7 +9,7 @@ import * as mailer from '../mailer';
 import * as verification from '../verification';
 import { audit } from '../audit';
 import { notify } from '../notify';
-import { photoUpload, docUpload, safeUpload, storeFile, lists, flash, one, intParam } from '../util';
+import { photoUpload, docUpload, safeUpload, storeFile, lists, flash, one, intParam, BLOOD_GROUPS } from '../util';
 import * as leave from '../leaveCalc';
 import { deleteEmployee } from '../staffDelete';
 import * as att from '../attendanceStatus';
@@ -37,7 +37,8 @@ const SELECT_EMP = `
     LEFT JOIN employees r ON r.id=e.reporting_officer_id`;
 
 const tempPassword = () => crypto.randomBytes(5).toString('base64url') + '@' + (10 + crypto.randomInt(90));
-const clean = (v: unknown) => { const s = String(v ?? '').trim(); return s || null; };
+// A browser sends a text box's line breaks as CR LF; only LF is stored.
+const clean = (v: unknown) => { const s = String(v ?? '').replace(/\r\n?/g, '\n').trim(); return s || null; };
 // An Employee ID also signs a person in, so it must not look like an email address or be anyone else's login.
 const EMP_CODE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,18}[A-Za-z0-9])?$/;
 const codeInUse = (value: string, ignoreId?: number) => !!get('SELECT 1 FROM employees WHERE upper(emp_code)=upper(?) AND id IS NOT ?', value, ignoreId || null);
@@ -49,7 +50,7 @@ function empCodeError(code: string, id: number) {
 }
 
 function formLists() {
-  return { ...lists(), roles: ROLES, types: TYPES, officers: all<Employee>('SELECT e.id,e.name,e.emp_code FROM employees e JOIN users u ON u.employee_id=e.id WHERE u.status=\'active\' ORDER BY e.name') };
+  return { ...lists(), roles: ROLES, types: TYPES, bloodGroups: BLOOD_GROUPS, officers: all<Employee>('SELECT e.id,e.name,e.emp_code FROM employees e JOIN users u ON u.employee_id=e.id WHERE u.status=\'active\' ORDER BY e.name') };
 }
 
 function validate(b: Form, ignoreId?: number) {
@@ -64,6 +65,7 @@ function validate(b: Form, ignoreId?: number) {
   if (mobile && codeInUse(mobile, ignoreId)) err.push('That mobile number is the Employee ID of another employee.');
   if (b.doj && !T.isDate(b.doj)) err.push('Date of joining is invalid.');
   if (b.dob && !T.isDate(b.dob)) err.push('Date of birth is invalid.');
+  if (b.blood_group && !BLOOD_GROUPS.includes(b.blood_group)) err.push('Choose a valid blood group.');
   return err;
 }
 
@@ -105,12 +107,12 @@ router.post('/staff', requireRole('admin'), safeUpload(photoUpload, 'photo'), (r
   const added = saas.takePlace(req.company!, () => {
     const now = T.stamp();
     const r = run(
-      `INSERT INTO employees(emp_code,name,photo,mobile,email,department_id,designation_id,doj,dob,gender,employment_type,reporting_officer_id,address,emergency_contact,track_attendance,created_at,updated_at)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO employees(emp_code,name,photo,mobile,email,department_id,designation_id,doj,dob,gender,employment_type,reporting_officer_id,address,emergency_contact,blood_group,track_attendance,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       nextEmpCode(), clean(b.name), req.file ? storeFile(req.file) : null, clean(b.mobile), clean(b.email),
       Number(b.department_id) || null, Number(b.designation_id) || null, clean(b.doj), clean(b.dob), clean(b.gender),
       TYPES.includes(b.employment_type!) ? b.employment_type : 'Full-time', Number(b.reporting_officer_id) || null,
-      clean(b.address), clean(b.emergency_contact), b.track_attendance === '0' ? 0 : 1, now, now);
+      clean(b.address), clean(b.emergency_contact), clean(b.blood_group), b.track_attendance === '0' ? 0 : 1, now, now);
     const empId = Number(r.lastInsertRowid);
     run('INSERT INTO users(employee_id,password_hash,role,must_change,created_at) VALUES(?,?,?,1,?)', empId, bcrypt.hashSync(pw, 10), b.role, now);
     ensureBalances(empId, T.thisYear());
@@ -276,11 +278,11 @@ router.post('/staff/:id', safeUpload(photoUpload, 'photo'), (req, res) => {
   if (errors.length) return res.status(422).render('staff/form', { title: `Edit ${emp.name}`, emp: { ...emp, ...b }, isNew: false, errors, ...formLists() });
   tx(() => {
     run(`UPDATE employees SET name=?,mobile=?,email=?,department_id=?,designation_id=?,doj=?,dob=?,gender=?,employment_type=?,
-         reporting_officer_id=?,address=?,emergency_contact=?,track_attendance=?,photo=COALESCE(?,photo),emp_code=?,updated_at=? WHERE id=?`,
+         reporting_officer_id=?,address=?,emergency_contact=?,blood_group=?,track_attendance=?,photo=COALESCE(?,photo),emp_code=?,updated_at=? WHERE id=?`,
       clean(b.name), clean(b.mobile), clean(b.email), Number(b.department_id) || null, Number(b.designation_id) || null,
       clean(b.doj), clean(b.dob), clean(b.gender), TYPES.includes(b.employment_type!) ? b.employment_type : 'Full-time',
       Number(b.reporting_officer_id) === id ? null : Number(b.reporting_officer_id) || null,
-      clean(b.address), clean(b.emergency_contact), b.track_attendance === '0' ? 0 : 1, req.file ? storeFile(req.file) : null, empCode, T.stamp(), id);
+      clean(b.address), clean(b.emergency_contact), b.blood_group === undefined ? emp.blood_group : clean(b.blood_group), b.track_attendance === '0' ? 0 : 1, req.file ? storeFile(req.file) : null, empCode, T.stamp(), id);
     run('UPDATE users SET role=? WHERE employee_id=?', b.role, id);
   });
   audit(req, 'staff_update', 'employee', id, { name: b.name, role: b.role });

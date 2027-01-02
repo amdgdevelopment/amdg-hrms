@@ -10,9 +10,9 @@
     <% } else if (sent) { %>
     <div class="alert ok" role="status">If that address belongs to the main administrator, a reset link has been sent. It works for 30 minutes.</div>
     <% } else { %>
-    <form method="post" action="/platform/forgot">
+    <form class="float" method="post" action="/platform/forgot">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
-      <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" required autofocus autocomplete="username"></div>
+      <div class="field"><label for="email">Email</label><input placeholder=" " id="email" type="email" name="email" required autofocus autocomplete="username"></div>
       <button class="btn block" type="submit">Send reset link</button>
     </form>
     <% } %>

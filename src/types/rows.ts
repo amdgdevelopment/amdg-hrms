@@ -58,7 +58,7 @@ export interface Employee {
   id: number; emp_code: string; name: string; photo: string | null; mobile: string | null; email: string | null;
   department_id: number | null; designation_id: number | null; doj: string | null; dob: string | null; gender: string | null;
   employment_type: string | null; reporting_officer_id: number | null; address: string | null; emergency_contact: string | null;
-  track_attendance: number; created_at: string | null; updated_at: string | null;
+  blood_group: string | null; track_attendance: number; created_at: string | null; updated_at: string | null;
 }
 export interface User {
   id: number; employee_id: number; password_hash: string; role: Role; status: UserStatus; must_change: number;

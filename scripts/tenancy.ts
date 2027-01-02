@@ -153,6 +153,44 @@ const realError = console.error;
   await settle(); await settle();
   ok(mails.some((m) => m.to === 'sara@acme.test' && /Office closed/.test(m.subject)) && !mails.some((m) => /beta/.test(m.to)), 'announcements are emailed to that company only');
 
+  // ---------- ID card links and logos stay with their company
+  {
+    const beforeSara = inCo('acme', () => dbm.get<Cols>('SELECT u.must_change c FROM users u WHERE employee_id=?', saraId)!.c);
+    inCo('acme', () => { dbm.run('UPDATE users SET must_change=0 WHERE employee_id=?', saraId); dbm.run("UPDATE employees SET mobile='9111100000', address='5 Acme Street', dob='1991-04-06', blood_group='B+', emergency_contact='Acme kin' WHERE id=?", saraId); });
+    const art = await sharp({ create: { width: 20, height: 20, channels: 4, background: '#ff0000' } }).png().toBuffer();
+    const upload = new FormData(); upload.append('logo', new Blob([art], { type: 'image/png' }), 'l.png');
+    await acme.get('/settings'); await acme.req('POST', `/settings/logo?_csrf=${acme.csrf}`, upload);
+    const logo = inCo('acme', () => dbm.setting('logo'));
+    ok(!!logo && inCo('beta', () => dbm.setting('logo')) === '', 'a logo is set for its company only');
+    r = await beta.get('/files/' + logo); ok(r.status === 403, "another company cannot read it");
+    r = await beta.get('/idcard'); ok(!r.t.includes(logo), "nor does it appear on another company's card");
+
+    await acme.get('/');
+    r = await acme.get(`/idcard/${saraId}`);
+    const jsQR = require(path.join(__dirname, '..', '..', 'public', 'js', 'vendor', 'jsQR.js')) as (d: Uint8ClampedArray, w: number, h: number) => { data: string } | null;
+    const img = await sharp(Buffer.from(/class="qrimg" src="data:image\/png;base64,([^"]+)"/.exec(r.t)![1]!, 'base64')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const link = jsQR(new Uint8ClampedArray(img.data), img.info.width, img.info.height)!.data;
+    ok(link.startsWith('https://hr.example.test/id/acme.'), 'the card link uses APP_URL');
+    const at = new URL(link).pathname;
+    const private_ = /5 Acme Street|9111100000|1991/;
+    r = await beta.get(at); ok(r.status === 200 && /Sara Staff/.test(r.t) && /B\+|B&#43;/.test(r.t) && !private_.test(r.t), "another company's administrator sees only what a stranger does");
+    ok(!/Beta Ltd/.test(r.t) && !/class="side"/.test(r.t), 'and the page carries nothing of their own company');
+    r = await C().get(at + '/logo'); ok(r.status === 200 && /png/.test(r.type), 'the logo comes with the card');
+    r = await C().get(at + '/photo'); ok(r.status === 200 && /jpeg/.test(r.type), 'and so does the photo');
+    const swapped = at.replace('/id/acme.', '/id/beta.');
+    ok((await C().get(swapped)).status === 404 && (await C().get(swapped + '/photo')).status === 404, "a link moved to another company's code is refused");
+    const acmeCo = saas.companyBySlug('acme')!.id;
+    tenant.platform(() => dbm.run("UPDATE companies SET status='suspended' WHERE id=?", acmeCo));
+    r = await C().get(at); ok(r.status === 403 && !/Sara Staff|Acme kin/.test(r.t), 'a suspended company shows no card details');
+    ok((await C().get(at + '/photo')).status === 404 && (await C().get(at + '/logo')).status === 404, 'nor its pictures');
+    const plan = tenant.platform(() => dbm.get<{ trial_ends: string; paid_until: string | null }>('SELECT trial_ends,paid_until FROM companies WHERE id=?', acmeCo))!;
+    tenant.platform(() => dbm.run("UPDATE companies SET status='active', trial_ends='2000-01-01', paid_until=NULL WHERE id=?", acmeCo));
+    r = await C().get(at); ok(r.status === 200 && /Acme kin/.test(r.t), 'after the trial ends the card still works');
+    tenant.platform(() => dbm.run('UPDATE companies SET trial_ends=?, paid_until=? WHERE id=?', plan.trial_ends, plan.paid_until, acmeCo));
+    await acme.get('/settings'); await acme.post('/settings/logo/delete');
+    inCo('acme', () => dbm.run('UPDATE users SET must_change=? WHERE employee_id=?', beforeSara, saraId));
+  }
+
   // ---------- main administrator
   r = await acme.get('/platform'); ok(r.status === 302 && r.loc === '/platform/login', 'company admins cannot open the main admin console');
   const root = C(); await root.get('/platform/login');
@@ -380,8 +418,8 @@ const realError = console.error;
   const before = (await copied<{ c: number }>('SELECT COUNT(*) c FROM platform.audit_logs')).c;
   await root.post('/platform/database/copy', { url: secretUrl, password: rootPw });
   r = await finished();
-  ok(/already holds AMDG HR data/.test(r.t) && (await copied<{ c: number }>('SELECT COUNT(*) c FROM platform.audit_logs')).c === before, 'a target that holds data is refused and left alone');
-  r = await root.post('/platform/database/test', { url: secretUrl }); ok(/already holds AMDG HR data \(2 companies\)/.test(r.t), 'test connection says what is there');
+  ok(/already holds AMDG HRMS data/.test(r.t) && (await copied<{ c: number }>('SELECT COUNT(*) c FROM platform.audit_logs')).c === before, 'a target that holds data is refused and left alone');
+  r = await root.post('/platform/database/test', { url: secretUrl }); ok(/already holds AMDG HRMS data \(2 companies\)/.test(r.t), 'test connection says what is there');
   setConnector(null);
   console.error = realError;
 
@@ -1241,7 +1279,7 @@ const realError = console.error;
   const mailAsker = C(); await mailAsker.get('/platform/forgot'); await mailAsker.post('/platform/forgot', { email: 'root@platform.test' }); await settle();
   const linkMail = htmlOf('root@platform.test');
   const resetUrl = /(https:\/\/hr\.example\.test\/platform\/reset\?token=[\w-]+)/.exec(linkMail.text)![1]!;
-  ok(linkMail.html.includes(`href="${resetUrl}"`) && />Choose a new password<\/a>/.test(linkMail.html) && /AMDG HR/.test(linkMail.html), 'a message sent at once has the button, and keeps its plain text');
+  ok(linkMail.html.includes(`href="${resetUrl}"`) && />Choose a new password<\/a>/.test(linkMail.html) && /AMDG HRMS/.test(linkMail.html), 'a message sent at once has the button, and keeps its plain text');
   ok(linkMail.attachments.length === 1 && linkMail.html.includes(`cid:${linkMail.attachments[0]!.cid}`), 'the logo travels inside the message');
   inCo('acme', () => mailer.send({ to: 'queued@acme.test', subject: 'Queued <one>', text: 'Hello <there>,\n\nA notice.\n' }));
   await settle(); await settle();
@@ -1389,6 +1427,19 @@ async function freePlanChecks(base: string) {
   await editFree({ price_year: '5' });
   ok(free().price_month === 0 && free().price_quarter === null && free().price_year === null, 'the Free plan cannot be given a price');
   await editFree({}); ok(/Plan saved/.test((await chief.get('/platform/plans')).t), 'its other details can be edited');
+
+  // deleting a plan
+  const planRow = (pid: number) => tenant.platform(() => dbm.get<Cols>('SELECT * FROM plans WHERE id=?', pid));
+  await chief.post('/platform/plans', { name: 'Spare', max_staff: '3', price_month: '10', price_year: '100' });
+  const spare = tenant.platform(() => dbm.get<Cols>("SELECT id FROM plans WHERE name='Spare'")!.id);
+  ok((await chief.get('/platform/plans')).t.includes(`action="/platform/plans/${spare}/delete"`), 'an unused plan can be deleted');
+  await chief.post(`/platform/plans/${spare}/delete`, {});
+  ok(!planRow(spare) && !tenant.platform(() => dbm.get('SELECT 1 FROM plan_prices WHERE plan_id=?', spare)) && /Spare plan deleted/.test((await chief.get('/platform/plans')).t), 'and goes with its prices');
+  await chief.post(`/platform/plans/${freeId}/delete`, {});
+  ok(!!planRow(freeId) && /cannot be deleted/.test((await chief.get('/platform/plans')).t), 'the Free plan cannot be deleted');
+  const inUse = saas.companyById(id)!.plan_id;
+  await chief.post(`/platform/plans/${inUse}/delete`, {});
+  ok(!!planRow(inUse) && /cannot be deleted/.test((await chief.get('/platform/plans')).t), 'nor can a plan a company is on');
 
   // more than 5 active when a subscription ends
   const plan = tenant.platform(() => dbm.get<Cols>("SELECT id FROM plans WHERE name='Business'")!.id);

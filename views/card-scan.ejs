@@ -1,0 +1,31 @@
+<%- include('partials/head', { noindex: true }) %>
+<%# Opened by scanning an ID card (routes/cardScan.ts). Read on a phone, possibly in an emergency. %>
+<div class="idscan">
+<% if (card) { %>
+  <div class="card idscan-card">
+    <div class="idscan-brand"><span class="idc-logo"><img src="<%= card.logoUrl %>" alt="" width="40" height="40"></span><span><b><%= card.company %></b><small>Staff identity card</small></span></div>
+    <div class="idscan-st <%= card.active ? 'on' : 'off' %>"><b><%= card.active ? 'ACTIVE' : 'INACTIVE' %></b></div>
+    <div class="idscan-who">
+      <% if (card.photoUrl) { %><img class="idscan-ph" src="<%= card.photoUrl %>" alt="Photo of <%= card.name %>"><% } else { %><div class="idscan-ph" aria-hidden="true"><%= card.name.trim()[0].toUpperCase() %></div><% } %>
+      <h1><%= card.name %></h1>
+      <% if (card.designation) { %><p><%= card.designation %></p><% } %>
+    </div>
+    <dl class="idscan-urgent">
+      <div class="idscan-blood"><dt>Blood group</dt><dd><%= card.bloodGroup || '–' %></dd></div>
+      <div class="idscan-sos"><dt>Emergency contact</dt><dd><%= card.emergencyContact || '–' %></dd></div>
+    </dl>
+    <% if (card.emergencyTel) { %><a class="btn danger block idscan-call" href="tel:<%= card.emergencyTel %>">Call emergency contact</a><% } %>
+    <% if (card.full) { %>
+    <dl class="idscan-more">
+      <dt>Mobile</dt><dd><% if (card.full.mobile) { %><a href="tel:<%= card.full.mobile.replace(/[^\d+]/g, '') %>"><%= card.full.mobile %></a><% } else { %>–<% } %></dd>
+      <dt>Date of birth</dt><dd><%= T.fmtDate(card.full.dob) || '–' %></dd>
+      <dt>Address</dt><dd class="lines"><%= card.full.address || '–' %></dd>
+    </dl>
+    <% } %>
+  </div>
+  <% if (signInUrl) { %><a class="btn alt block" href="<%= signInUrl %>">Sign in to see more</a><% } %>
+<% } else { %>
+  <div class="card center"><h1>ID card</h1><p><%= message %></p></div>
+<% } %>
+</div>
+<%- include('partials/foot') %>

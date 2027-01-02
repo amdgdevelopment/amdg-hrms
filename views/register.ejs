@@ -6,19 +6,19 @@
     <h1>Register your company</h1>
     <p class="sub"><%= days %>-day free trial<% if (freeStaff) { %>, then free for up to <%= freeStaff %> staff<% } %>. You become the company's administrator<% if (freeStaff) { %> and count as one of the <%= freeStaff %><% } %>.</p>
     <% if (errors.length) { %><div class="alert err" role="alert"><% errors.forEach((e) => { %><div><%= e %></div><% }) %></div><% } %>
-    <form method="post" action="/register">
+    <form class="float" method="post" action="/register">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
       <fieldset>
         <legend>Company</legend>
-        <div class="field"><label for="company">Company name</label><input id="company" name="company" value="<%= f.company || '' %>" required maxlength="100"></div>
-        <div class="field"><label for="slug">Company code</label><input id="slug" name="slug" value="<%= f.slug || '' %>" required minlength="3" maxlength="30" pattern="[a-z0-9][a-z0-9\-]+[a-z0-9]" autocapitalize="none" spellcheck="false"><div class="hint">Small letters, numbers and hyphens, e.g. <b>acme-traders</b>. Your staff type this to sign in.</div></div>
+        <div class="field"><label for="company">Company name</label><input placeholder=" " id="company" name="company" value="<%= f.company || '' %>" required maxlength="100"></div>
+        <div class="field"><label for="slug">Company code</label><input placeholder=" " id="slug" name="slug" value="<%= f.slug || '' %>" required minlength="3" maxlength="30" pattern="[a-z0-9][a-z0-9\-]+[a-z0-9]" autocapitalize="none" spellcheck="false"><div class="hint">Small letters, numbers and hyphens, e.g. <b>acme-traders</b>. Your staff type this to sign in.</div></div>
       </fieldset>
       <fieldset>
         <legend>Administrator</legend>
-        <div class="field"><label for="name">Your name</label><input id="name" name="name" value="<%= f.name || '' %>" required autocomplete="name"></div>
-        <div class="field"><label for="email">Your email</label><input id="email" type="email" name="email" value="<%= f.email || '' %>" required autocomplete="email"></div>
-        <div class="field"><label for="phone">Mobile (optional)</label><input id="phone" name="phone" value="<%= f.phone || '' %>" inputmode="tel" autocomplete="tel"></div>
-        <div class="field"><label for="password">Password</label><input id="password" type="password" name="password" required minlength="8" autocomplete="new-password"><div class="hint">At least 8 characters, with letters and numbers.</div></div>
+        <div class="field"><label for="name">Your name</label><input placeholder=" " id="name" name="name" value="<%= f.name || '' %>" required autocomplete="name"></div>
+        <div class="field"><label for="email">Your email</label><input placeholder=" " id="email" type="email" name="email" value="<%= f.email || '' %>" required autocomplete="email"></div>
+        <div class="field"><label for="phone">Mobile (optional)</label><input placeholder=" " id="phone" name="phone" value="<%= f.phone || '' %>" inputmode="tel" autocomplete="tel"></div>
+        <div class="field"><label for="password">Password</label><input placeholder=" " id="password" type="password" name="password" required minlength="8" autocomplete="new-password"><div class="hint">At least 8 characters, with letters and numbers.</div></div>
       </fieldset>
       <button class="btn block" type="submit">Create company account</button>
     </form>
